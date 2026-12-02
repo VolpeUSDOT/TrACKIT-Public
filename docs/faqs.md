@@ -21,7 +21,7 @@ Project size also dictates how long each step takes to process. Depending on you
 ## 3. Why am I getting download errors, empty files, or files saved in unexpected locations?
 First, double-check that the entered latitude and longitude are correct. Latitude is the y-coordinate, longitude is the x-coordinate. If your project is in North America, latitude should be positive, and longitude should be negative. If you have a map open, right-click on the project center and choose Copy Coordinates. This will give you the Decimal Degrees that the tool should be able to read.
 
-TrACKIT relies on the Overpass API to download local copies of OSM data in the project area. This is a free, limited resource that may not always have the necessary server capacity available. Occasionally, especially for large project areas, TrACKIT may fail to complete the OSM download. This will create a warning and/or error in the [Step 1A](step1/#step-1a-download-base-osm-data) tool Details window. If this happens, wait a few minutes before trying again.
+TrACKIT relies on the Overpass API to download local copies of OSM data in the project area. This is a free, limited resource that may not always have the necessary server capacity available. Occasionally, especially for large project areas, TrACKIT may fail to complete the OSM download. This will create a warning and/or error in the [Step 1A](step1/#step-1a-download-base-osm-data) tool Details window. If this happens, wait a few minutes before trying again. Or, for larger project areas, we recommend using the local OSM XML file option in Step 1A instead of repeatedly making large Overpass requests.
 
 ## 4. How do I handle missing network data or misclassified OpenStreetMap classifications?
 OSM generally is up-to-date and detailed. Sometimes, in areas with fewer OSM users providing updates, there may be gaps or errors in the network. If there are errors in the network after running [Step 1B](step1/#step-1b-prepare-network-data-from-osm), you can directly edit the “project_network_ways” layer at this stage, filling out all the fields. You can also provide feedback or make edits directly to OpenStreetMap on these missing locations.
@@ -66,5 +66,16 @@ Use the Maintenance ➔ Manage Projects ➔ Operation: "Export Project as Zip Ar
 
 ## 10. I lost my projects in the drop-down list. How do I get them back?
 Use the Maintenance ➔ Manage Projects ➔ Operation: "Import Folder as Project" tool and select the project folder (e.g., name + "_project"). You will need to do this for each project. If there is an error when running this tool, confirm the folder contains a gdb folder with the project name + "_data".
+
+## 11. How do I convert Geofabrik .pbf files to .osm (xml)?
+
+You can convert .pbf files using the Osmium tool within the ArcGIS Pro Conda environment:
+
+1. From your Windows Start menu, open the Python Command Prompt (automatically installed with ArcGIS Pro)
+2. Create a new environment: `conda create -n osmenv python=3.10`
+3. Activate the new environment: `activate osmenv`
+4. Install the Osmium library: `conda install conda-forge::osmium-tool`
+5. Navigate to the directory containing your downloaded file: `cd C:\path\to\your\folder`
+6. Convert the file using this command, making sure to replace the example names with your actual input and desired output file names: `osmium cat input.osm.pbf -o output.osm`
 
 [^1]: https://doc.esri.com/en/arcgis-pro/latest/help/projects/connect-to-a-folder.html

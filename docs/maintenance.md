@@ -33,7 +33,7 @@ This operation removes the selected scenario from the “Scenario” dropdown li
 | Parameter Name | Description | Example |
 | :--- | :--- | :--- |
 | Existing Project | Name of the project that you created in [Step 1A](step1/#step-1a-download-base-osm-data). | Test |
-| Scenarios | Name of the scenario that you created in [Step 2A](step2/#step-2a-create-project-scenario-dataset) that you would like to remove. | Scenario1 |
+| Scenarios | Name of the scenario that you created in [Step 2A](step2/#step-2a-create-or-copy-project-scenario-dataset) that you would like to remove. | Scenario1 |
 
 ### Operation 5: Remove Scenario Name and Delete from Disk
 This operation removes the selected scenario from the “Scenario” dropdown list after a Project is selected, and it removes the scenario from the “project_scenarios” table. This operation ***also*** deletes the relevant scenario files from the disk.*
@@ -66,7 +66,7 @@ This operation imports an existing project folder so that it appears in the “E
 
 ## Redownload Project OSM Files
 
-This tool allows for the selective regeneration of OSM files, providing an alternative to the full rerun required in [Step 1A](step1/#step-1a-download-base-osm-data). Any selected OSM data types will be redownloaded and will overwrite existing files in the project directory.
+This tool allows for the selective regeneration of OSM files from Overpass, providing an alternative to the full rerun required in [Step 1A](step1/#step-1a-download-base-osm-data). Any selected OSM data types will be redownloaded and will overwrite existing files in the project directory. This maintenance tool does not re-import a local OSM XML file; to use a different local OSM XML source, rerun Step 1A and create a new base project.
 
 | Parameter Name | Description | Example |
 | :--- | :--- | :--- |

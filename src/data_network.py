@@ -370,7 +370,7 @@ class network_manager(settingsManager):
                     self.mode_id[row[0]]["network_edgeweight"] = row[3]
 
     # NOTE: Called in build_networks class in TrACKIT.pyt though edge_weight parameter never specified
-    def create_network(self, mode:str, rebuild:bool=True, edge_weight:str="fft") -> None:
+    def create_network(self, mode:str, rebuild:bool=True, edge_weight:str="fft", networks:list=["prenetwork","postnetwork"]) -> None:
         """
             Creates a network_class object for the network uid, mode, and both prenetwork/postnetwork then pickles the object and updates network table
             Args:
@@ -400,7 +400,7 @@ class network_manager(settingsManager):
 
             arcpy.AddMessage(f"{str(self.scenario_fgdb / self.schema_info['fc_name_integrated_network'])} exists")
             # for both prenetwork and postnetwork
-            for prenetwork in ["prenetwork", "postnetwork"]:
+            for prenetwork in networks:
                 # initialize mode_exists to false
                 mode_exists = False
                 # if the mode is already in the mode_id dictionary
@@ -476,10 +476,14 @@ class network_manager(settingsManager):
 
         # 3. Construct filename using both
         filename = f"{self.mode_id[mode][dict_key]}_{mode}_{lbl_short}.net"
-        
+        filepath = self.scenario_folder / filename
+        arcpy.AddMessage(filepath)
+        if filepath.exists() is False:
+            arcpy.AddError(f"Missing {filename}")
+            raise Exception(f"{filename} does not exist. Confirm your current and scenario networks selections match the built networks.")
         arcpy.AddMessage(f"Loading {filename}")
         network = None
-        with open(self.scenario_folder / filename, 'rb') as f:
+        with open(filepath, 'rb') as f:
             network = pickle.load(f)
         return network
 
@@ -559,7 +563,7 @@ class network_manager(settingsManager):
     
     # NOTE: Called in accessibility_distances class in TrACKIT.pyt
     # TODO: Figure out conversion of limit to fft? Incorporate weightedby parameter?
-    def process_distance_calculations(self, mode:str, limit_miles:float, weightedby:str="fft") -> None:
+    def process_distance_calculations(self, mode:str, limit_miles:float, weightedby:str="fft",networks:list=["prenetwork", "postnetwork"]) -> None:
         """
             Creates unique list of destination IDs
             Args:
@@ -582,16 +586,20 @@ class network_manager(settingsManager):
         if mode not in self.results:
             self.results[mode] = {"prenetwork":None, "postnetwork":None}
         # for both prenetwork and postnetwork
-        for prenetwork in (True, False):
-            lbl = "pre" if prenetwork else "post"
-            # get filtered network node list based on mode-specific travel distance thresholds assigned by user
-            destination_osmids = self.get_filtered_network_node_ids(mode, prenetwork, limit_meters)
-            arcpy.AddMessage(f"Number of destinations: {len(destination_osmids)}")
-            if mode in self.mode_id:
-                # load the network for the mode and prenetwork/postnetwork
-                self.network = self.load_network(mode, prenetwork)
-                filename = self.scenario_folder / f"{self.scenario_name}_{mode}_{lbl}_dist_matrix.dist"
-                # calculate the distances from the origins to the destinations using the network class method
-                self.network.distance_origins_to_destinations(origin_osmids, destination_osmids, filename)
+        process_network = ('prenetwork', 'postnetwork')
+
+
+        for prenetwork in process_network:
+            if prenetwork is not None:
+                lbl = "pre" if prenetwork=='prenetwork' else "post"
+                # get filtered network node list based on mode-specific travel distance thresholds assigned by user
+                destination_osmids = self.get_filtered_network_node_ids(mode, lbl=="pre", limit_meters)
+                arcpy.AddMessage(f"Number of destinations: {len(destination_osmids)}")
+                if mode in self.mode_id:
+                    # load the network for the mode and prenetwork/postnetwork
+                    self.network = self.load_network(mode, prenetwork=='prenetwork')
+                    filename = self.scenario_folder / f"{self.scenario_name}_{mode}_{lbl}_dist_matrix.dist"
+                    # calculate the distances from the origins to the destinations using the network class method
+                    self.network.distance_origins_to_destinations(origin_osmids, destination_osmids, filename)
 
      

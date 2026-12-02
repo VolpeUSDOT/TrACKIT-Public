@@ -515,6 +515,7 @@ class scenario(settingsManager):
             helper_functions.drop_add_field(**f)
 
         self.reverse_ped_bike()
+        self.create_baseline_scenario_ways_copy()
         self.add_new_scenario_to_table()
 
     @staticmethod
@@ -720,13 +721,15 @@ class scenario(settingsManager):
         new_featureTemplates.append(cycleway_ft)
         for speed, highways in settings_info["default_auto_speeds"].items():
             for tag in highways:
-                # Filter out link types and service roads
-                if "_link" in tag or tag == "service":
+                # Filter out link types:
+                if "_link" in tag:
                     continue
                     
                 if tag not in ["footway", "cycleway", "pedestrian", "path"]:
                     pedestrian_speed = 0
                     cycle_speed = 0
+                    pedestrian_mode = 0
+                    cycle_mode = 0
                     vehicle = 1
                     truck = 1
                     vehicle_speed = int(speed)
@@ -743,10 +746,17 @@ class scenario(settingsManager):
                     p_ped_mode = 0
                     speed_p_bike_val = 0
                     
-                    if tag in settings_info["walkBikeAllowed"]:
+                    if tag in settings_info["walkAllowedNoSidewalkTag"]:
                         pedestrian_mode = 1
-                        cycle_mode = 1
                         pedestrian_speed = 3
+
+                    if tag in settings_info["walkAllowed"]:
+                        pedestrian_mode = 1
+                        p_ped_mode = 1
+                        pedestrian_speed = 3
+
+                    if tag in settings_info["bikeAllowed"]:
+                        cycle_mode = 1
                         cycle_speed = 10
                         
                     # Fix for residential and living_street low stress defaults
@@ -762,7 +772,9 @@ class scenario(settingsManager):
 
                     if tag in settings_info["setRoadToZero"]:
                         vehicle = 0
+                        truck = 0
                         vehicle_speed = 0
+                        truck_speed = 0
 
                     if tag in settings_info["setTruckToZero"]:
                         truck = 0
@@ -796,7 +808,16 @@ class scenario(settingsManager):
 
             cim_ways.featureTemplates = new_featureTemplates
             lyr_ways.setDefinition(cim_ways)
-            
+
+    def create_baseline_scenario_ways_copy(self):
+        source = self.scenario_fgdb / self.schema_info["fc_name_scenario_ways"]
+        target = self.scenario_fgdb / "scenario_network_ways_baseline_reference"
+
+        if arcpy.Exists(str(target)):
+            arcpy.management.Delete(str(target))
+
+        arcpy.management.CopyFeatures(str(source), str(target))
+
     def reverse_ped_bike(self):
         """
         Create reversed pedestrian and bicycle ways on one-way streets.
@@ -1075,13 +1096,15 @@ class scenario(settingsManager):
 class integrate_scenario(settingsManager):
     def __init__(self, projectFolder:Path, projFGDB:Path, scenarioName:str):
         """
-            OSM pois processor inherits from processor class. Run separate_osm_data() first then build_data()
-            Args:
-                projectFolder (Path): folder where the project data is written.
-                osmFile (Path): OSM XML file to process.
-                projFGDB (Path): project file geodatabase where the processed OSM data is written.
-            Returns:
-                process_OSM_ways object
+        Initializes the integration processor to merge user edits with the baseline scenario network.
+        
+        Args:
+            projectFolder (Path): folder where the project data is written.
+            projFGDB (Path): project file geodatabase.
+            scenarioName (str): name of the scenario to be integrated.
+            
+        Returns:
+            None
         """
         super().__init__(projectFolder, scenarioName)
 
@@ -1092,11 +1115,15 @@ class integrate_scenario(settingsManager):
         self.fc_ways_output = None
         self.fc_nodes_output = None
         self.epsilon = float(self.settings_info["matching_tolerance_meters"])
+        self.user_edited_network = None
 
         self.reportTxt = None
 
-        self.fields_for_integrate = self.schema_info["fields_to_integrate"]
-
+        ways_fields = [f["field_name"] for f in self.schema_info["integrate_ways_fc"]]
+        ways_nodes_fields = [f["field_name"] for f in self.schema_info["integrate_ways_nodes_fc"]]
+        all_integrated_fields = ways_fields + ways_nodes_fields
+        fields_to_remove = self.schema_info["fields_to_remove"]
+        self.fields_for_integrate = [f for f in all_integrated_fields if f not in fields_to_remove]
 
     def create_reporting_document(self):
         """
@@ -1110,12 +1137,16 @@ class integrate_scenario(settingsManager):
         self.reportTxt = open(self.scenario_folder / f"integrate_{self.scenario_name}_{datetime.now().strftime('%Y_%m_%d')}.txt", "w")
     def write_report_line(self, value, pointObj = None, classValue = None, silent=False):
         """
-
-        Create a message in ArcGIS dialogue to note errors. Also add content to the error log created in the step above.
+        Creates a message in the ArcGIS dialogue and appends it to the error log.
+        
         Args:
-            value: if value begins with X, it notes an error
+            value (str): The message string; an 'X' prefix denotes an error.
+            pointObj (arcpy.Point): Optional point geometry associated with the log.
+            classValue (str): Optional classification for the report line.
+            silent (bool): If True, suppresses the ArcGIS dialogue message.
+            
         Returns:
-            - Calls arcpy.AddMessage(value) to show a message in ArcGIS warning a user about something.
+            None
         """
         if silent is False:
             arcpy.AddMessage(value)
@@ -1131,14 +1162,13 @@ class integrate_scenario(settingsManager):
 
     def field_check_and_nulls(self, inputNetwork:str=None):
         """
-
         Looks through a series of required fields for integration, and alerts the user if any are missing.
 
         Args:
-            inputNetwork: input feature class to validate its existence
+            inputNetwork (str): input feature class to validate its existence
+            
         Returns:
-            "X - (something) missing Field - name" if an item is missing.
-        
+            None
         """
         self.write_report_line(f"Checking fields:")        
         input_fields = [f.name for f in arcpy.ListFields(inputNetwork)]
@@ -1203,7 +1233,8 @@ class integrate_scenario(settingsManager):
         way_id_idx = 1
         hw_idx = 2
         data_start_idx = 3 # Where speeds/modes start in the row
-        
+
+        zeroed_unmapped_highway_counts = {}
         bad_no_highway = []
         bad_unmapped_highway = []
 
@@ -1218,10 +1249,17 @@ class integrate_scenario(settingsManager):
                     highway = None
                 updated = False
                 
-                is_unmapped = highway is not None and highway not in auto_speeds and highway not in pedestrian_allowed
+                integration_auto_populate_highways = set(self.settings_info["integrationAutoPopulateHighways"])
+                is_unmapped = highway is not None and highway not in integration_auto_populate_highways
                 if is_unmapped:
-                    arcpy.AddWarning(f"OID {oid} (Way ID: {way_id}) has unrecognized highway tag '{highway}'. Skipping auto-populate.")
-                
+                    zeroed_unmapped_highway_counts[highway] = zeroed_unmapped_highway_counts.get(highway, 0) + 1
+
+                    for i in range(data_start_idx, len(row_list)):
+                        row_list[i] = 0
+
+                    cursor.updateRow(row_list)
+                    continue
+
                 # 2. Attempt to populate nulls if highway exists AND is recognized
                 if highway is not None and not is_unmapped:
                     # Populate speeds if they are None using highway tag
@@ -1277,6 +1315,14 @@ class integrate_scenario(settingsManager):
                     # Only save back to the Geodatabase if we actually changed something
                     cursor.updateRow(row_list)
 
+        if zeroed_unmapped_highway_counts:
+            zeroed_summary = ", ".join(
+                f"{tag}: {count}" for tag, count in sorted(zeroed_unmapped_highway_counts.items())
+            )
+            arcpy.AddWarning(
+                f"Set speed and mode fields to 0 for links with unrecognized highway tags during integration: {zeroed_summary}"
+            )
+
         if bad_no_highway or bad_unmapped_highway:
             error_msgs = ["Integration failed. Could not auto-populate missing speed or mode data:"]
             
@@ -1293,6 +1339,345 @@ class integrate_scenario(settingsManager):
             arcpy.AddError(full_error)
             raise arcpy.ExecuteError
 
+    def load_baseline_lookup(self, baseline_fc, key_fields, value_fields):
+        '''
+        Generate a lookup dictionary of all of the line features in the scenario network's baseline reference dataset, 
+        keyed by a unique key using the following tuple: (str(link_id), str(from_id), str(to_id)).
+
+        This is used as a general lookup table during integration to support missing action warnings and 
+        to facilitate copying updated links from the scenario baseline reference dataset into the scenario network
+        that will be integrated
+
+        returns: 
+        1) dictionary of all network links present in the scenario network baseline reference dataset,
+        keyed by a unique tuple; 
+        2) set of duplicate keys, if any are detected; 
+        3) an array of missing fields, if the baseline_fc is missing any of the fields we're expecting it to have
+        '''
+        baseline_fields = [f.name for f in arcpy.ListFields(baseline_fc)]
+        missing_fields = [f for f in key_fields + value_fields if f not in baseline_fields]
+        if missing_fields:
+            return {}, set(), missing_fields
+
+        baseline = {}
+        duplicate_keys = set()
+        
+        # Build the cursor fields and map their indices dynamically
+        cursor_fields = ["SHAPE@"] + key_fields + value_fields
+        key_idxs = [cursor_fields.index(f) for f in key_fields]
+        val_idxs = {f: cursor_fields.index(f) for f in value_fields}
+
+        with arcpy.da.SearchCursor(baseline_fc, cursor_fields) as cursor:
+            for row in cursor:
+                #Dynamically extract keys
+                key_values = [row[i] for i in key_idxs]
+                if any(v is None for v in key_values):
+                    continue
+                key = tuple(str(v) for v in key_values)
+                if key in baseline:
+                    duplicate_keys.add(key)
+                    continue
+                # Store values as a dictionary so order doesn't matter during comparisons
+                values_dict = {f: row[val_idxs[f]] for f in value_fields}
+                baseline[key] = {"shape": row[0], "values": values_dict}
+
+        return baseline, duplicate_keys, []
+
+    def action_field_and_updates_review(self, inputNetwork, key_fields, value_fields, baseline_dict):
+        arcpy.AddMessage("Reviewing and correcting action field inputs.")
+
+        seen_input_keys = set() # All keys reviewed
+
+        # Need to detect these possible cases:
+
+        # 1) The user updated a link (either attr or shape) but left the action field as Null
+        # Assumed user intent: UPDATED
+        corrected_updated_oids = [] # OIDs of missing update action fields that were added
+        corrected_updated_keys = set() # Keys of missing update action fields that were added
+        updated_features = {}
+
+        # 2) The user updated a link (either attr or shape) but marked it with an action of ['NEW' or 'REMOVED']
+        # Assumed user intent: NEW or REMOVED, based on whatever they put in the action field
+        # Desired behavior: Assign pre/post values for NEW or REMOVED, but do not copy the baseline reference version of the link
+        uncorrected_changed_oids = []
+
+        # 3) The user marked a link as 'UPDATED', but it has no changes to its attrs or shape
+        # Assumed user intent: Null
+        # Desired behavior: Change 'UPDATED' to Null
+        # unchanged_updated_keys (see initialization below)
+        unchanged_updated_keys = set()
+        unchanged_oids = set()
+        
+        # 4) There is a link where all of its keys are Null, but its action field was left Null
+        # Assumed user intent: NEW
+        corrected_new_oids = [] # OIDs of missing NEW action fields that were added
+        
+        # 5) There is a link with some / all keys present, but it doesn't match any keys in the baseline reference dataset
+        # Assumed user intent: Indecipherable, throw error
+        missing_baseline_reference_oids = []
+
+        # 6) There is a link in the baseline reference dataset whose keys do not appear in the integrated network
+        # Assumed user intent: Accidentally deleted a link instead of marking it "REMOVED"
+        disappeared_keys = {}
+
+        action_fld = self.schema_info["field_name_action"]
+        pre_fld = self.schema_info["field_name_prenetwork"]
+        post_fld = self.schema_info["field_name_postnetwork"]
+        id_fld = self.schema_info["field_name_way_id"]
+        from_fld = self.schema_info["field_name_from_id"]
+        to_fld = self.schema_info["field_name_to_id"]
+
+        cursor_fields = ["OID@", "SHAPE@"] + key_fields + [action_fld] + value_fields
+
+        oid_idx = 0
+        shape_idx = 1
+        key_idxs = [cursor_fields.index(f) for f in key_fields]
+        action_idx = cursor_fields.index(action_fld)
+        pre_idx = cursor_fields.index(pre_fld)
+        post_idx = cursor_fields.index(post_fld)
+
+        ignore_fields = {action_fld, pre_fld, post_fld}
+        compare_fields = [f for f in value_fields if f not in ignore_fields]
+        val_idxs = {f: cursor_fields.index(f) for f in compare_fields}
+
+        arcpy.AddMessage("Validating network flags based on Scenario Action.")
+
+        # DETECT ACTION FIELD CORRECTIONS IN THE INTEGRATION NETWORK
+        # Note: The integration network (inputNetwork) is a COPY of the user-edited network; it is a separate
+        # feature class that the integration workflow operates on directly to prepare the network for analysis
+        # while leaving the user-edited network intact. This gives us a "working copy" of the network for
+        # integration, while also guaranteeing the integrity of the user-edited network,
+        # allowing the user to go back to and make additional updates to it in the future, if needed.
+        with arcpy.da.UpdateCursor(inputNetwork, cursor_fields) as integrated_cursor:
+            for row in integrated_cursor:
+                oid = row[oid_idx]
+                shape = row[shape_idx]
+                key_values = [row[i] for i in key_idxs]
+                action = row[action_idx]
+                pre = row[pre_idx]
+                post = row[post_idx]
+
+                key = tuple(str(v) if v is not None else None for v in key_values)
+                seen_input_keys.add(key)
+                row_updated = False
+
+                # If we detect a link without any of the required keys assigned, we can assume it is a NEW link
+                # and mark its action field as 'NEW'
+                if action in (None, "") and all(v is None for v in key_values):
+                    action = "NEW"
+                    row[action_idx] = action
+                    corrected_new_oids.append(oid)
+                    row_updated = True
+
+                if action == "NEW":
+                    if pre != 0:
+                        row[pre_idx] = 0
+                        row_updated = True
+                        arcpy.AddWarning(f"OID {oid}: Action set to NEW but prenetwork was {pre}. Changed to 0.")
+                    if post != 1:
+                        row[post_idx] = 1
+                        row_updated = True
+                        arcpy.AddWarning(f"OID {oid}: Action set to NEW but postnetwork was {post}. Changed to 1.")
+                    if row_updated:
+                        integrated_cursor.updateRow(row)
+                    continue # Skip the baseline checks below because this is a brand new feature
+
+                # If a link has a key assigned, but that key doesn't exist in the baseline reference dataset,
+                # flag it as a missing baseline reference. This prevents rogue or corrupted IDs from silently 
+                # passing into the integration step, and will trigger a fatal error at the end of the review.
+                if key not in baseline_dict:
+                    missing_baseline_reference_oids.append(oid)
+                    continue
+
+                # Check if the link we're examining has a shape that differs from the shape it's
+                # associated with in the scenario baseline reference feature class
+                shape_changed = not baseline_dict[key]["shape"].equals(shape)
+                
+                # Check if the link we're examining has any attribute values that differ from the
+                # values associated with it in the scenario baseline reference feature class
+                # Note: This is an order-agnostic dictionary comparison that doesn't rely on the ordering
+                # of the attribute fields in the user-edited vs. scenario baseline reference feature class
+                attrs_changed = any(baseline_dict[key]["values"].get(f) != row[val_idxs[f]] for f in compare_fields)
+
+                # if anything changed on the link, if action field is None, track as oid to be marked as UPDATED
+                if shape_changed or attrs_changed:
+                    if action in (None, ""):
+                        action = "UPDATED"
+                        row[action_idx] = action
+                        corrected_updated_keys.add(key)
+                        corrected_updated_oids.append(oid)
+                        row_updated = True
+                    elif action in ("NEW", "REMOVED"):
+                        uncorrected_changed_oids.append(oid)
+
+                # Record the keys of links that are unchanged despite being marked UPDATED
+                if action == "UPDATED" and not (shape_changed or attrs_changed):
+                    action = None
+                    row[action_idx] = action
+                    unchanged_updated_keys.add(key)
+                    unchanged_oids.add(oid)
+                    row_updated = True
+
+                # Evaluate final states, ID validation, and flag setting
+                if action == "UPDATED":
+                    link_id = row[cursor_fields.index(id_fld)]
+                    from_id = row[cursor_fields.index(from_fld)]
+                    to_id = row[cursor_fields.index(to_fld)]
+                    
+                    if link_id is None:
+                        arcpy.AddError(f"OID {oid}: Action set to UPDATED but {id_fld} is NULL.")
+                        raise arcpy.ExecuteError
+                    if from_id is None or to_id is None:
+                        arcpy.AddError(f"OID {oid}: Action set to UPDATED but {from_fld} or {to_fld} is NULL.")
+                        raise arcpy.ExecuteError
+                    if key in updated_features:
+                        arcpy.AddError(f"Multiple UPDATED rows found for {id_fld} {key[0]} ({from_fld}: {key[1]}, {to_fld}: {key[2]}). Please delete one of these records and re-run this step.")
+                        raise arcpy.ExecuteError
+
+                    # Store values as order agnostic dictionary for baseline row generation
+                    full_attrs = {f: row[cursor_fields.index(f)] for f in value_fields}
+                    updated_features[key] = {"oid": oid, "shape": shape, "values": full_attrs}
+                    
+                    if pre != 0 or post != 1:
+                        arcpy.AddMessage(f"OBJECTID {oid}: Detected an updated link with inconsistent prenetwork/postnetwork fields. The baseline version of this link has been added to the integrated network output with prenetwork = 1 and postnetwork = 0. Your updated link has been set to prenetwork = 0 and postnetwork = 1.")
+                        row[pre_idx], row[post_idx] = 0, 1
+                        row_updated = True
+
+                elif action == "REMOVED":
+                    if pre != 1:
+                        row[pre_idx] = 1
+                        row_updated = True
+                        arcpy.AddWarning(f"OID {oid}: Action set to REMOVED but prenetwork was {pre}. Changed to 1.")
+                    if post != 0:
+                        row[post_idx] = 0
+                        row_updated = True
+                        arcpy.AddWarning(f"OID {oid}: Action set to REMOVED but postnetwork was {post}. Changed to 0.")
+
+                elif action in (None, ""):
+                    if pre != 1 or post != 1:
+                        row[pre_idx], row[post_idx] = 1, 1
+                        row_updated = True
+
+                if row_updated:
+                    integrated_cursor.updateRow(row)
+
+        # APPLY DETECTED CORRECTIONS TO USER-EDITED NETWORK
+        # Any corrections to the action field that we detected above need to propagated onto the
+        # user-edited network's action field so the user can inspect the changes there, as well
+        none_to_updated_count = 0
+        added_new_count = 0
+        unchanged_to_none_count = 0
+
+        if self.user_edited_network is not None and (corrected_updated_keys or corrected_new_oids or unchanged_updated_keys):
+            with arcpy.da.UpdateCursor(self.user_edited_network, key_fields + [action_fld]) as user_edit_cursor:
+                for row in user_edit_cursor:
+                    key_values = row[:len(key_fields)]
+                    user_action = row[-1]
+                    
+                    # Generate key as tuple of segment, from, and to IDs
+                    user_key = tuple(str(v) if v is not None else None for v in key_values)
+
+                    # We only back-propagate corrections to the original network for three specific scenarios:
+                    # 1) The action was blank, but it is a brand new line (change to NEW).
+                    # 2) The action was blank, but the link was modified (change to UPDATED).
+                    # 3) The action was UPDATED, but no actual changes were made (clear to Null).
+                    # All other features are skipped and left exactly as the user submitted them.
+                    # TODO: Do we want to throw a warning here, too?
+                    if user_action in (None, ""):
+                        # otherwise, if all ID fields are null, update the action field as NEW
+                        if all(v is None for v in key_values):
+                            row[-1] = "NEW"
+                            user_edit_cursor.updateRow(row)
+                            added_new_count += 1
+                        # otherwise, update the action field with the submitted value for UPDATED
+                        elif user_key in corrected_updated_keys:
+                            row[-1] = "UPDATED"
+                            user_edit_cursor.updateRow(row)
+                            none_to_updated_count += 1
+                    elif user_action == "UPDATED" and user_key in unchanged_updated_keys:
+                        row[-1] = None
+                        user_edit_cursor.updateRow(row)
+                        unchanged_to_none_count += 1
+                                
+                    # skip if the row's key does not match one of the keys that need to be updated
+                    # Note: Most features in the network should be skipped via this logic, unless the user has updated them
+
+
+        # Error on missing baseline rows
+        if missing_baseline_reference_oids:
+            oids = ", ".join(str(oid) for oid in missing_baseline_reference_oids)
+            arcpy.AddError(f"Found {len(missing_baseline_reference_oids)} links with IDs that do not match the baseline dataset. Indecipherable intent. OBJECTIDs: {oids}")
+            raise arcpy.ExecuteError    
+
+        # message the baseline reference key associated with each UPDATED link
+        for key in sorted(updated_features.keys()):
+            arcpy.AddMessage(f"OBJECTID {updated_features[key]['oid']}: UPDATED link matched baseline reference key {id_fld} {key[0]} ({from_fld}: {key[1]}, {to_fld}: {key[2]}).")
+
+        # None to UPDATED warning message
+        if corrected_updated_oids:
+            oids = ", ".join(str(oid) for oid in corrected_updated_oids)
+            msg = f"Found {len(corrected_updated_oids)} links with changed attributes and/or geometry but blank action field. Changed action field to UPDATED for these links."
+            # if self.user_edited_network:
+            #     msg += f" Also changed {none_to_updated_count} matching links in the original scenario input network."
+            arcpy.AddWarning(f"{msg} OBJECTIDs: {oids}")
+
+        # Missing IDs and Null action field to NEW warning message
+        if corrected_new_oids:
+            oids = ", ".join(str(oid) for oid in corrected_new_oids)
+            msg = f"Found {len(corrected_new_oids)} new links with blank action field. Changed action field to NEW for these links."
+            # if self.user_edited_network:
+            #     msg += f" Also changed {added_new_count} links to NEW in the original scenario input network."
+            arcpy.AddWarning(f"{msg} OBJECTIDs: {oids}")
+
+        # UPDATED to None warning message for unchanged links
+        if unchanged_updated_keys:
+            skipped_oids = ", ".join(str(oid) for oid in sorted(unchanged_oids))
+            msg = f"Found {len(unchanged_updated_keys)} links marked UPDATED that match the baseline and do not appear to have changed attributes or geometry. Cleared action field for these links; they will be treated as unchanged in the scenario."
+            # if self.user_edited_network:
+            #     msg += f" Also cleared the action field for these {unchanged_to_none_count} links in the original scenario input network."
+            arcpy.AddWarning(f"{msg} OBJECTIDs: {skipped_oids}")
+            
+        if uncorrected_changed_oids:
+            oids = ", ".join(str(oid) for oid in uncorrected_changed_oids)
+            arcpy.AddWarning(f"Found {len(uncorrected_changed_oids)} links that had geometry/attribute edits, but were marked 'NEW' or 'REMOVED' instead of 'UPDATED'. The value in the 'Scenario Action' field will be used in the integrated network for analysis; these will not be treated as 'UPDATED' links. OBJECTIDs: {oids}")
+
+        # Identify keys that are in the baseline network but that have disappeared from the user-edited network;
+        # these were potentially mistakenly deleted instead of marked as REMOVED
+        disappeared_keys = set(baseline_dict.keys()) - seen_input_keys
+        if disappeared_keys:
+            missing_labels = [f"{key[0]} ({from_fld}: {key[1]}, {to_fld}: {key[2]})" for key in sorted(disappeared_keys)]
+            arcpy.AddWarning(f"Found {len(disappeared_keys)} baseline links missing from the edited network. Did you mean to mark them as 'REMOVED' in the scenario? If so, restore the rows and then mark their action field as REMOVED instead of deleting them entirely. Links: {', '.join(missing_labels)}")
+
+        # Build pre-network baseline rows for all UPDATED links to preserve original states in the output
+        baseline_rows = {}
+        attribute_only_oids = set()
+        geom_changed_oids = set()
+
+        for key, updated_feature in updated_features.items():
+            if baseline_dict[key]["shape"].equals(updated_feature["shape"]):
+                attribute_only_oids.add(updated_feature["oid"])
+            else:
+                geom_changed_oids.add(updated_feature["oid"])
+
+            # Merge key fields and values back together dynamically
+            full_baseline_dict = dict(zip(key_fields, key))
+            full_baseline_dict.update(baseline_dict[key]["values"])
+
+            # Apply pre/post network overrides
+            full_baseline_dict[pre_fld] = 1
+            full_baseline_dict[post_fld] = 0
+
+            # Build the row matching exact self.fields_for_integrate order
+            out_values = [full_baseline_dict.get(f) for f in self.fields_for_integrate]
+            baseline_rows[key] = [baseline_dict[key]["shape"]] + out_values
+
+        if baseline_rows:
+            arcpy.AddMessage(f"Created {len(baseline_rows)} pre-network baseline rows for UPDATED links.")
+        if attribute_only_oids:
+            arcpy.AddMessage(f"Found {len(attribute_only_oids)} UPDATED links with unchanged geometry. Skipping topology processing for those links.")
+
+        return list(baseline_rows.values()), list(geom_changed_oids)
+    
     
     def integrate_network(self, inputNetwork:str=None):
         self.point_checks_list = []
@@ -1300,62 +1685,46 @@ class integrate_scenario(settingsManager):
         #    self.create_reporting_document()
         if inputNetwork is None:
             inputNetwork = str(self.scenario_fgdb / self.schema_info["fc_name_scenario_ways"])
-        self.check_and_populate_nulls(inputNetwork)
         
         fc = str(self.scenario_fgdb / self.schema_info["fc_name_scenario_ways"])
 
-        action_fld = self.schema_info["field_name_action"]
+        id_fld = self.schema_info["field_name_way_id"]
         pre_fld = self.schema_info["field_name_prenetwork"]
         post_fld = self.schema_info["field_name_postnetwork"]
-        
-        arcpy.AddMessage("Validating network flags based on Scenario Action.")
-        
-        with arcpy.da.UpdateCursor(inputNetwork, ["OID@", action_fld, pre_fld, post_fld]) as cursor:
-            for row in cursor:
-                oid, action, pre, post = row
-                updated = False
-                
-                # Case 1: REMOVED Logic
-                if action == "REMOVED":
-                    if pre != 1:
-                        pre = 1
-                        updated = True
-                        arcpy.AddWarning(f"OID {oid}: Action set to REMOVED but prenetwork was 0. Changed to 1.")
-                    if post != 0:
-                        post = 0
-                        updated = True
-                        arcpy.AddWarning(f"OID {oid}: Action set to REMOVED but postnetwork was 1. Changed to 0.")
-                
-                # Case 2: NEW Logic
-                elif action == "NEW":
-                    if pre != 0:
-                        pre = 0
-                        updated = True
-                        arcpy.AddWarning(f"OID {oid}: Action set to NEW but prenetwork was 1. Changed to 0.")
-                    if post != 1:
-                        post = 1
-                        updated = True
-                        arcpy.AddWarning(f"OID {oid}: Action set to NEW but postnetwork was 0. Changed to 1.")
-                
-                if updated:
-                    row[2], row[3] = pre, post
-                    cursor.updateRow(row)
+        from_fld = self.schema_info["field_name_from_id"]
+        to_fld = self.schema_info["field_name_to_id"]
 
+        baseline_reference_fc = str(self.scenario_fgdb / self.schema_info["fc_name_baseline_reference_ways"])
+        if not arcpy.Exists(baseline_reference_fc):
+            arcpy.AddError("The scenario_network_ways_baseline_reference feature class is missing. This is required when making scenario updates. Re-run Step 2A for this scenario to re-generate this feature class.")
+            raise arcpy.ExecuteError
+
+        key_fields = [id_fld, from_fld, to_fld]
+        value_fields = [item for item in self.fields_for_integrate if item not in key_fields]
+
+        baseline_dict, duplicate_baseline_keys, missing_baseline_fields = self.load_baseline_lookup(baseline_reference_fc, key_fields, value_fields)
+
+        if missing_baseline_fields:
+            arcpy.AddWarning(f"Could not check for unflagged edits because required fields are missing from the baseline reference network: {', '.join(missing_baseline_fields)}")
+            return
+
+        if duplicate_baseline_keys:
+            arcpy.AddWarning(f"Some network links have duplicate keys (Link ID, From Node ID, To Node ID). This is due to ambiguous key assignment in the underlying OSM data. Delete one of the links with a duplicate key from both the 'scenario_network_ways' and 'scenario_network_ways_baseline_reference' feature classes before proceeding, or this can cause issues in subsequent steps: {str(duplicate_baseline_keys)}")
+
+        updated_pre_rows, geom_changed_updated_oids = self.action_field_and_updates_review(inputNetwork, key_fields, value_fields, baseline_dict)
+
+        self.check_and_populate_nulls(inputNetwork)
         # Re-check for remaining NULLs (original logic)
-        with arcpy.da.SearchCursor(fc, [pre_fld, post_fld]) as cursor:
+        with arcpy.da.SearchCursor(inputNetwork, [pre_fld, post_fld]) as cursor:
             for row in cursor:
                 if row[0] is None or row[1] is None:
                     arcpy.AddError("Data integrity error: Found at least one feature with NULL value in prenetwork or postnetwork field.")
-        
-        arcpy.AddMessage("Finding changes.")
-
+    
         workspace = arcpy.Describe(inputNetwork).path
         action_field_del = arcpy.AddFieldDelimiters(workspace, self.schema_info["field_name_action"])
         id_field_del = arcpy.AddFieldDelimiters(workspace, self.schema_info["field_name_way_id"])
 
-        arcpy.AddMessage("Exporting project changes for reporting maps...")
         changes_out_fc = str(self.scenario_fgdb / "scenario_project_changes")
-        
         if arcpy.Exists(changes_out_fc):
             arcpy.Delete_management(changes_out_fc)
             
@@ -1365,10 +1734,22 @@ class integrate_scenario(settingsManager):
         except Exception as e:
             arcpy.AddWarning(f"Could not export project changes for maps: {e}")
 
-        where_id_change = f"({action_field_del} = 'UPDATED' OR {id_field_del} IS NULL)"
-        where_changed = f"{action_field_del} = 'NEW'"
-        where_unchanged = f"{action_field_del} <> 'NEW' OR {action_field_del} IS NULL"
+        if updated_pre_rows:
+            with arcpy.da.InsertCursor(str(self.fc_ways_output), ["SHAPE@"] + self.fields_for_integrate) as ic:
+                for row in updated_pre_rows:
+                    ic.insertRow(row)
 
+        where_updated = f"{action_field_del} = 'UPDATED'"
+        where_id_change = f"{id_field_del} IS NULL"
+
+        oid_field = arcpy.Describe(inputNetwork).OIDFieldName
+        if geom_changed_updated_oids:
+            oid_values = ", ".join(str(oid) for oid in sorted(geom_changed_updated_oids))
+            where_changed = f"({action_field_del} = 'NEW' OR {oid_field} IN ({oid_values}))"
+            where_unchanged = f"({action_field_del} NOT IN ('NEW', 'UPDATED') OR {action_field_del} IS NULL OR ({action_field_del} = 'UPDATED' AND {oid_field} NOT IN ({oid_values})))"
+        else:
+            where_changed = f"{action_field_del} = 'NEW'"
+            where_unchanged = f"{action_field_del} NOT IN ('NEW') OR {action_field_del} IS NULL"
 
         #Get existing link ids to keep them unique when creating new ids
         existing_link_ids = []
@@ -1377,14 +1758,26 @@ class integrate_scenario(settingsManager):
                 if row[0]:
                     existing_link_ids.append(row[0])
 
+        #Assign readable ids to updated links so they remain tied to their baseline version.
+        with arcpy.da.UpdateCursor(inputNetwork, [self.schema_info["field_name_way_id"]], where_updated) as uc:
+            for row in uc:
+                old_id = row[0]
+                row[0] = f"UPDATED_{old_id}"
+                if row[0] in existing_link_ids:
+                    row[0] = random_id.create_random_id(f"UPDATED_{old_id}_", existing_link_ids)
+                existing_link_ids.append(row[0])
+                uc.updateRow(row)
+
         #Assign a unique id to the new lines
         with arcpy.da.UpdateCursor(inputNetwork, [self.schema_info["field_name_way_id"]], where_id_change) as uc:
             for row in uc:
-                row[0] = random_id.create_random_id("NEW", existing_link_ids)
+                row[0] = random_id.create_random_id("NEW_", existing_link_ids)
                 existing_link_ids.append(row[0])
                 uc.updateRow(row)
-        #changed_links ACTION = 'NEW'
+        # Select links marked as 'NEW' as well as 'UPDATED' links that have geometry changes
         changed_links = arcpy.MakeFeatureLayer_management(inputNetwork, "Changed Links", where_changed).getOutput(0)
+
+        # Select links that intersect the changed links to build the topological working set
         #connected_links lines within 50 meters of the new links
         #connected_links = arcpy.SelectLayerByLocation_management(inputNetwork, "WITHIN_A_DISTANCE", changed_links, "50 Meters", "NEW_SELECTION").getOutput(0)
         #connected_links lines that intersect any other lines
@@ -1411,21 +1804,22 @@ class integrate_scenario(settingsManager):
         else:
             self.field_check_and_nulls(changed_links)
             action_field = self.schema_info["field_name_action"]
-            new_action_val = 'NEW'
-            new_oids = set()
+            topology_actions = {'NEW', 'UPDATED'}
+            topology_oids = set()
 
             #Get the set of unique object ids and their action
             with arcpy.da.SearchCursor(changed_links, ["OID@", action_field]) as sc:
                 for oid, action in sc:
-                    if action == new_action_val:
-                        new_oids.add(oid)
+                    if action in topology_actions:
+                        topology_oids.add(oid)
             #Get the set of features that were changed
             changed_features = {}
-            with arcpy.da.SearchCursor(changed_links, ["OID@", "SHAPE@"] + self.fields_for_integrate) as sc:
+            with arcpy.da.SearchCursor(changed_links, ["OID@", "SHAPE@", action_field] + self.fields_for_integrate) as sc:
                 for row in sc:
                     changed_features[row[0]] = {"shape": row[1]}
+                    changed_features[row[0]][action_field] = row[2]
                     for i, fn in enumerate(self.fields_for_integrate):
-                        changed_features[row[0]][fn] = row[i+2]
+                        changed_features[row[0]][fn] = row[i+3]
 
             self.write_report_line(f"Feature Lines to be processed for possible changes: {len(changed_features)}")
             
@@ -1460,8 +1854,8 @@ class integrate_scenario(settingsManager):
                         all_line_coords_oid.append(k)
 
 
-            #This steps looks for any vertex that intersects with two or more vertices
-            #If this is the case split the changed lines at the vertex
+            # This step looks for any vertex that intersects with existing junctions or other changed line vertices. 
+            # If a match is found, split the changed line at that vertex.
             if len(all_line_coords) > 0:
                 all_line_coords_oid = np.array(all_line_coords_oid)
                 all_line_coords = np.array(all_line_coords)
@@ -1495,7 +1889,7 @@ class integrate_scenario(settingsManager):
                                 if idx not in coords_indices:
                                     if d <= self.epsilon:
                                         neighbor_oid = all_line_coords_oid[idx]
-                                        if k in new_oids or neighbor_oid in new_oids:
+                                        if k in topology_oids or neighbor_oid in topology_oids:
                                             idx_count += 1
                                             self.write_report_line(f"O - Topological match found for feature {k} with neighbor {neighbor_oid}.", 
                                                                     arcpy.Point(xy[0], xy[1]), 
@@ -1530,7 +1924,12 @@ class integrate_scenario(settingsManager):
                         shapes = new_shapes[k]
                         for i, shp in enumerate(shapes):
                             values = [v[fn] for fn in self.fields_for_integrate]
-                            new_id = random_id.create_random_id("POST", existing_link_ids)
+                            if v.get(action_field) == "UPDATED" and len(shapes) == 1:
+                                new_id = values[link_id_index]
+                            elif v.get(action_field) == "UPDATED":
+                                new_id = random_id.create_random_id(f"{str(values[link_id_index])}_", existing_link_ids)
+                            else:
+                                new_id = random_id.create_random_id("POST_", existing_link_ids)
                             values[link_id_index] = new_id
                             existing_link_ids.append(new_id)
                             fp = shp.firstPoint
@@ -1543,7 +1942,7 @@ class integrate_scenario(settingsManager):
                                 if dd <= self.epsilon:
                                     exist_node = existing_nodes_data[ii]
                                     values[from_to_index] = exist_node[0]
-                                    if k in new_oids:
+                                    if k in topology_oids:
                                         self.write_report_line(f"O - Topological match found for feature {k} with neighbor {exist_node[0]}.", 
                                                             arcpy.Point(pnt.X, pnt.Y), 
                                                             "MATCHED")

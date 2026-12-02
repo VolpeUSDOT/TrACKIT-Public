@@ -176,6 +176,15 @@ class process_OSM_ways(processor):
         arcpy.SetProgressor("step", "Inserting segments into osm_ways...",
             0, len(ways.keys()), 1)
         
+        link_key_ids = [
+            self.schema_info["field_name_way_id"],
+            self.schema_info["field_name_from_id"],
+            self.schema_info["field_name_to_id"]
+        ]
+        seen_link_keys = set()
+        existing_link_ids = set()
+        duplicate_key_count = 0
+
         with arcpy.da.InsertCursor(str(self.fc_ways), ways_fields) as ic:
             for wayid, v in ways.items():
                 arcpy.SetProgressorPosition()
@@ -186,6 +195,9 @@ class process_OSM_ways(processor):
                 #tags associated with the way
                 tags = v["tags"]
 
+                if tags.get("access", "").strip().lower() in self.settings_info["dropAccessValues"]:
+                    continue
+                
                 #set the default values for the selected tags like speed
                 for dk, dv in self.settings_info["default_values"].items():
                     values[dk] = dv
@@ -219,7 +231,6 @@ class process_OSM_ways(processor):
                 if "tiger:cfcc" in tags:
                     values["cfcc"] = tags["tiger:cfcc"]
 
-
                 #default road to 1
                 values[self.schema_info["field_name_vehicle_mode"]] = 1
                 values[self.schema_info["field_name_truck_mode"]] = 1
@@ -228,15 +239,15 @@ class process_OSM_ways(processor):
                 values[self.schema_info["field_name_bikelane"]] = 0
                 for f in self.settings_info["doesItHaveaBikeLane"]:
                     if f in tags:
-                        if tags[f] not in ['no', 'none']:
+                        if tags[f].strip().lower() not in ['no', 'none', 'shared_lane', 'pictogram']:
                             values[self.schema_info["field_name_bikelane"]] = 1
                             values[self.schema_info["field_name_bicycle_mode"]] = 1
                 #check if the bikelane is protected
-                #parsing osm tags to determnine the type of bicycle and pedestrian facilities
+                #parsing osm tags to determine the type of bicycle and pedestrian facilities
                 values[self.schema_info["field_name_separated_bike"]] = 0
                 for f in self.settings_info["bikeLaneProtected"]:
                     if f in tags:
-                        if tags[f] not in ['no', 'none']:
+                        if tags[f].strip().lower() not in ['no', 'none']:
                             values[self.schema_info["field_name_separated_bike"]] = 1
                             values[self.schema_info["field_name_bicycle_mode"]] = 1
                             values[self.schema_info["field_name_p_bicycle_mode"]] = 1
@@ -335,13 +346,6 @@ class process_OSM_ways(processor):
                         values[self.schema_info["field_name_p_bicycle_mode"]] = 1
                         values[self.schema_info["field_name_speed_p_bike"]] = int(self.settings_info["default_bike_in_pedestrian"])
 
-                #if foot == no, then no walking
-                for sw in self.settings_info["setWalkToZeroIfNo"]:
-                    if sw in tags:
-                        if tags[sw] in ["no", "none"]:
-                            values[self.schema_info["field_name_pedestrian_mode"]] = 0
-                            values[self.schema_info["field_name_p_pedestrian_mode"]] = 0
-
                 #TODO review this, might not be needed
                 # This might be a problem as some footways (where it is ok to walk a bike) were tagged as bicycle:no
                 # bicycleNo = 0
@@ -366,18 +370,15 @@ class process_OSM_ways(processor):
                     if values[self.schema_info["field_name_p_bicycle_mode"]] == 0:
                         values[self.schema_info["field_name_p_bicycle_mode"]] = 1
                         #if bicycleNo == 1:
-                        values[self.schema_info["field_name_speed_bicycle"]] = int(self.settings_info["default_bike_in_pedestrian"])
+                        values[self.schema_info["field_name_speed_p_bike"]] = int(self.settings_info["default_bike_in_pedestrian"])
 
                 #set preferred bike for steps
                 if tags['highway'] in self.settings_info["bikeBarriers"]:
                     if values[self.schema_info["field_name_bicycle_mode"]] == 0:
                         values[self.schema_info["field_name_bicycle_mode"]] = 1
                         values[self.schema_info["field_name_speed_bicycle"]] = int(self.settings_info["default_bike_in_pedestrian"])
-
-
                     values[self.schema_info["field_name_p_bicycle_mode"]] = 0
 
-                # clear out services etc.
                 # Forbid automobile from the following types of facilities
                 if tags["highway"] in self.settings_info["setRoadToZero"]:
                     values[self.schema_info["field_name_vehicle_mode"]] = 0
@@ -497,6 +498,50 @@ class process_OSM_ways(processor):
                     values[self.schema_info["field_name_bicycle_mode"]] = 0
                     values[self.schema_info["field_name_p_bicycle_mode"]] = 0
 
+                #if foot/bike/vehicle == no, then no travel
+                for sw in self.settings_info["setWalkToZeroIfNo"]:
+                    if sw in tags:
+                        if tags[sw] in ["no", "none", "private"]:
+                            values[self.schema_info["field_name_pedestrian_mode"]] = 0
+                            values[self.schema_info["field_name_p_pedestrian_mode"]] = 0
+
+                for sw in self.settings_info.get("setBikeToZeroIfNo", []):
+                    if sw in tags and tags[sw].strip().lower() in ["no", "none", "private"]:
+                        walking_bike_speed = int(self.settings_info["default_bike_in_pedestrian"])
+                        bike_at_walking_speed = (
+                            values[self.schema_info["field_name_bicycle_mode"]] == 1
+                            or values[self.schema_info["field_name_p_bicycle_mode"]] == 1
+                        ) and (
+                            values[self.schema_info["field_name_speed_bicycle"]] == walking_bike_speed
+                            or values[self.schema_info["field_name_speed_p_bike"]] == walking_bike_speed
+                            or tags["highway"] in self.settings_info["bikeOnFootway"]
+                            or tags["highway"] in self.settings_info["bikeBarriers"]
+                            or (
+                                (
+                                    values[self.schema_info["field_name_sidewalk"]] == 1
+                                    or values[self.schema_info["field_name_separated_sidewalk"]] == 1
+                                )
+                                and values[self.schema_info["field_name_bikelane"]] == 0
+                                and values[self.schema_info["field_name_separated_bike"]] == 0
+                            )
+                        ) and (
+                            values[self.schema_info["field_name_pedestrian_mode"]] == 1
+                            or values[self.schema_info["field_name_p_pedestrian_mode"]] == 1
+                        )
+                        if bike_at_walking_speed:
+                            if values[self.schema_info["field_name_bicycle_mode"]] == 1:
+                                values[self.schema_info["field_name_speed_bicycle"]] = walking_bike_speed
+                            if values[self.schema_info["field_name_p_bicycle_mode"]] == 1:
+                                values[self.schema_info["field_name_speed_p_bike"]] = walking_bike_speed
+                        else:
+                            values[self.schema_info["field_name_bicycle_mode"]] = 0
+                            values[self.schema_info["field_name_p_bicycle_mode"]] = 0
+
+                for sw in self.settings_info.get("setVehicleToZeroIfNo", []):
+                    if sw in tags and tags[sw].strip().lower() in ["no", "none", "private"]:
+                        values[self.schema_info["field_name_vehicle_mode"]] = 0
+                        values[self.schema_info["field_name_truck_mode"]] = 0
+
                 if "motorway" in tags["highway"]:
                     values[self.schema_info["field_name_motorway"]] = 1
                 else:
@@ -600,9 +645,29 @@ class process_OSM_ways(processor):
                             values["SHAPE@"] = p.projectAs(self.utmsr)
                             values[self.schema_info["field_name_from_id"]] = sn
                             values[self.schema_info["field_name_to_id"]] = en
-                            inputRow = [values[f] for f in ways_fields]
+
+                            input_values = values.copy()
+                            link_key = tuple(str(input_values[f]) for f in link_key_ids)
+                            existing_link_ids.add(str(input_values[self.schema_info["field_name_way_id"]]))
+                            if link_key in seen_link_keys:
+                                duplicate_key_count += 1
+                                input_values[self.schema_info["field_name_way_id"]] = random_id.create_random_id(
+                                    f"{input_values[self.schema_info['field_name_way_id']]}_DEDUP_",
+                                    existing_link_ids,
+                                    True
+                                )
+                            else:
+                                seen_link_keys.add(link_key)
+
+                            inputRow = [input_values[f] for f in ways_fields]
                             ic.insertRow(inputRow)
                             values["SHAPE@"] = None
+
+        if duplicate_key_count:
+            arcpy.AddWarning(
+                f"Found {duplicate_key_count} duplicate network link keys (way ID, from ID, to ID). Updated duplicate "
+                f"{self.schema_info['field_name_way_id']} values with a '_DEDUP_' suffix to ensure each link has a unique key."
+            )
 
         arcpy.ResetProgressor()
         

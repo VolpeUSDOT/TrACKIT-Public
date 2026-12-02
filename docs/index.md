@@ -1,13 +1,13 @@
 <img src="./media/image1.png" alt="TrACKIT Logo" style="width: 90%;">
 
 
-#Transportation Access and Connectivity Key Insights Tool (TrACKIT): User Guide
+# Transportation Access and Connectivity Key Insights Tool (TrACKIT): User Guide
 
 > **TrACKIT helps transportation analysts examine how infrastructure changes can affect people’s ability to reach key destinations.**
 
 ## Introduction
 
-The Transportation Access and Connectivity Key Insights Tool (TrACKIT) is a scenario testing toolbox built in Python for ArcGIS Pro that quantifies how transportation infrastructure changes can affect people’s ability to reach key destinations. TrACKIT computes shortest path travel times between origins and a range of different points of interest (POI) to provide travel time comparisons before and after an infrastructure change.[^1] The toolbox delivers an approachable yet rigorous way to quantitatively assess and compare access impacts.
+The Transportation Access and Connectivity Key Insights Tool (TrACKIT) is an access analysis toolbox built in Python for ArcGIS Pro that quantifies how transportation infrastructure affects people’s ability to reach key destinations. Users can assess existing access conditions or explore how a potential infrastructure change might shift them. TrACKIT computes shortest path travel times between origins and a range of different points of interest (POI) to evaluate baseline access and compare travel times before and after an infrastructure change.[^1] The toolbox delivers an approachable yet rigorous way to quantitatively assess and compare access impacts.
 
 The toolbox uses publicly available OpenStreetMap (OSM) data as the starting point for the analysis, making it easy for users to get started without any need for external data collection or preparation. Users also have the option to enrich their analysis scenarios with custom origins or points of interest, if needed.
 
@@ -45,7 +45,7 @@ By combining the parameters and metric types above, users can use TrACKIT to eva
 
 TrACKIT was developed at the U.S. Department of Transportation’s Volpe National Transportation Systems Center in support of the Federal Highway Administration (FHWA).
 
-The toolbox uses [OpenStreetMap (OSM)](openstreetmap.org/copyright) data, available under the Open Database License. TrACKIT relies on the Overpass API to download local copies of OSM data for analysis.
+The toolbox uses [OpenStreetMap (OSM)](openstreetmap.org/copyright) data, available under the Open Database License. TrACKIT also allows users to download local copies of OSM data for analysis with the Overpass API.
 
 Portions of the code in this project were developed with the assistance of Google Gemini and ChatGPT. AI coding assistants were used for brainstorming structural logic and providing debugging assistance, with all resulting code reviewed and refined by the authors. Final responsibility for the content and functionality of this toolbox rests entirely with the human authors. 
 

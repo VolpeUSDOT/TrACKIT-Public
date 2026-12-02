@@ -6,6 +6,7 @@ TrACKIT is designed to run in ArcGIS Pro on a standard laptop. Suggested minimum
 - 16GB RAM
 - Dedicated graphics card (recommended)
 
+## Installing TrACKIT for the first time
 Install TrACKIT using the steps below:
 
 1. **Make sure you have the required programs.**
@@ -32,3 +33,17 @@ Install TrACKIT using the steps below:
 You are now ready to run TrACKIT!
 
 [Continue to Step 1](step1.md){: .md-button style="font-size: 1.5em; padding: 0.8rem 2rem; display: block; width: max-content; margin: 2rem auto; background-color: #eeeeee; border: 2px solid black; color: black;" }
+
+## Upgrading TrACKIT to a new release
+If you have an older version of TrACKIT on your computer, and want to update the toolbox to the latest version, the instructions vary depending on how you installed the tool initially. First, make sure that you **save your work and close ArcGIS Pro** prior to upgrading. Review the [release notes](changelog.md) to be aware of any breaking changes.
+
+!!! warn "Data storage reminder"
+      Do not store your project data in the TrACKIT source code directory. Data may be overwritten in the TrACKIT folder when upgrading to a new version of the tool. 
+
+### Upgrading from a GitHub clone
+If you initially installed TrACKIT by cloning the repository, simply pull the latest changes to the [TrACKIT GitHub repository](https://github.com/VolpeUSDOT/TrACKIT-Public) using `git pull` or GitHub Desktop.
+
+### Upgrading from the release ZIP
+If you initially installed TrACKIT using the [download link](https://github.com/VolpeUSDOT/TrACKIT-Public/releases/latest/download/TrACKIT.zip), first locate where you un-zipped the source code. _Delete_ the existing TrACKIT folder and _replace_ it with an unzipped copy of the latest ZIP. Make sure that the path to the TrACKIT folder is identical (e.g., an extra sub-folder level has not been added).
+
+If you fully closed ArcGIS Pro prior to upgrading, the upgraded tool should work with no additional steps. However, if you encounter errors, you may wish to right-click on the TrACKIT toolbox in the Catalog pane and choose "Refresh" to ensure ArcGIS Pro is using the latest version of the code.

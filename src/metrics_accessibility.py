@@ -46,7 +46,8 @@ class metric(settingsManager):
     def __init__(
             self, 
             projectFolder: Path, 
-            scenarioName: str, 
+            scenarioName: str,
+            network_types: list = None,
             poi_type_list: list = None, 
             scenario_modes: list = ["walk"]
         ):
@@ -84,8 +85,16 @@ class metric(settingsManager):
         self.scenario_modes = scenario_modes
 
         #Pre/Post:
-        self.network_types = [self.schema_info["field_name_prenetwork"], self.schema_info["field_name_postnetwork"]]
+        if network_types is None or len(network_types)==0:
+            self.network_types = [self.schema_info["field_name_prenetwork"], self.schema_info["field_name_postnetwork"]]
+        else:
+            self.network_types = network_types
 
+
+        #output
+        self.run_folder = self.project_folder / self.scenario_name
+        self.run_files = []
+        self.weight_field_name_candidates = []
         #Origins:
         self.origins_path = self.scenario_gdb_path / self.schema_info["fc_name_origin_nodes"]
         self.sync_origin_fields()
@@ -93,8 +102,8 @@ class metric(settingsManager):
         field_names = [field.name for field in arcpy.ListFields(str(self.origins_path)) if field.name.lower() not in field_exclude]
         data = [row for row in arcpy.da.SearchCursor(str(self.origins_path), field_names)]
         self.report_data = pd.DataFrame(data, columns=field_names)
-        if self.schema_info["field_name_population"] not in field_names:
-            raise ValueError(f"Error: Could not find required field '{self.schema_info['field_name_population']}' in origins feature class. Try going back and rerunning Step 2D.")
+        #if self.schema_info["field_name_population"] not in field_names:
+        #    raise ValueError(f"Error: Could not find required field '{self.schema_info['field_name_population']}' in origins feature class. Try going back and rerunning Step 2D.")
         #Nodes
         self.nodes_path = self.scenario_gdb_path / self.schema_info["fc_name_integrated_nodes"]
         self.node_id_field = self.schema_info["field_name_node_id"]
@@ -116,25 +125,31 @@ class metric(settingsManager):
                          metric_args: dict = {'thresholds': [15, 30]}):
         
         timestamp = datetime.datetime.now().strftime("%y%m%d%H%M")
-        run_folder = self.project_folder / self.scenario_name / f"{self.scenario_name}_{metric_type[:4]}_{timestamp}"
-        run_folder.mkdir(parents=True, exist_ok=True)
-
+        self.run_folder = self.project_folder / self.scenario_name / f"{self.scenario_name}_{metric_type[:4]}_{timestamp}"
+        self.run_folder.mkdir(parents=True, exist_ok=True)
+        arcpy.AddMessage(self.network_types)
         # Compute the metrics by mode
+        arcpy.AddMessage("Loading POIS")
+        self.poi_df = self.load_pois_and_filter()
         for mode in self.scenario_modes:
             start_time = time.time()
             metrics_results = [] # initialize an object to hold results for all poi_types
             
             for network in self.network_types:
                 arcpy.AddMessage(f"Getting {network} {mode} {metric_type} data")
-                metrics_results.append(self.get_metric(mode, network, metric_type, metric_args))
-
-            arcpy.AddMessage(f"Saving {mode} {metric_type} metrics to {run_folder}")
+                result = self.get_metric(mode, network, metric_type, metric_args)
+                if result is not None:
+                    metrics_results.append(result)
+            
+            arcpy.AddMessage(f"Saving {mode} {metric_type} metrics to {self.run_folder}")
             print("Saving results")
             output_path = (
-                run_folder / f"{self.scenario_name}_{mode}_{metric_type[:4]}.metrics"
+                self.run_folder / f"{self.scenario_name}_{mode}_{metric_type[:4]}.metrics"
             )
 
             results_df = pd.concat(metrics_results)
+
+
             results_df[self.schema_info["field_name_origin_id"]] = results_df[self.schema_info["field_name_origin_id"]].astype(str)
 
             self.report_data[self.schema_info["field_name_origin_id"]] = self.report_data[self.schema_info["field_name_origin_id"]].astype(str)
@@ -151,10 +166,16 @@ class metric(settingsManager):
 
             cols_to_drop = [self.schema_info["field_name_origin_name"], "OBJECTID", "Shape", "Shape_Length", "Shape_Area"]
             joined_df = joined_df.drop(columns=cols_to_drop, errors="ignore")
-
+            raw_weights = joined_df.select_dtypes(include='number').columns.tolist()
+            exclude_exact = {"objectid", "shape_length", "shape_area", "orig_fid", "travel_time_sec", "nth_destination"}
+            weights = [
+                w for w in raw_weights 
+                if w.lower() not in exclude_exact and not w.lower().startswith("within_") and w.lower() not in self.weight_field_name_candidates
+                ]
+            self.weight_field_name_candidates += weights
             with open(output_path, 'wb') as file:
                 pickle.dump(joined_df, file, protocol=4)
-
+            self.run_files.append({"path":str(output_path), "mode":mode, "type":metric_type})
             csv_path = output_path.with_suffix('.csv')
             joined_df.to_csv(csv_path, index=False)
 
@@ -198,10 +219,16 @@ class metric(settingsManager):
     
     def load_distance_matrix(self, mode: str, network: str):
         lbl = "pre" if network == "prenetwork" else "post"
+        arcpy.AddMessage(f"Loading distance matrix for {mode} and {network}")
+        arcpy.AddMessage(f"{lbl}")
         file_path = (
             self.project_folder / self.scenario_name 
             / f"{self.scenario_name}_{mode}_{lbl}_dist_matrix.dist"
         )
+        arcpy.AddMessage(f"{file_path}")
+        if file_path.exists() is False:
+            arcpy.AddMessage(f"Does not exist {file_path}, skipping.")
+            return None
         wide = pd.read_feather(file_path)
 
         return wide
@@ -264,8 +291,7 @@ class metric(settingsManager):
         # TODO: check if we already have a pickle file of this computation;
         # don't recompute unless the users requests to overwrite it
 
-        print("Loading POIS")
-        self.poi_df = self.load_pois_and_filter()
+
         print(f"Calculating {metric_type} metrics for {mode} {network} ...")
         print("Loading distance matrix")
         # Only load the distance matrix once, since this can take a while
@@ -274,6 +300,9 @@ class metric(settingsManager):
         # self.poi_df.set_index(['node_osmid'], inplace=True)
         # Note: some of our network nodes can have 'post' in their names, so they need to be cast as string
 
+        if distance_matrix_wide is None:
+            return None
+        
         all_poi_results = []
 
         # iterate by poi_type so the join is smaller
@@ -374,7 +403,7 @@ class metric(settingsManager):
             poi_type_results_all_origins['poi_type'] = poi_type
             
             all_poi_results.append(poi_type_results_all_origins)
-    
+
         return pd.concat(all_poi_results)
 
     # metric_args format

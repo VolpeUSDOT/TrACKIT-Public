@@ -1,5 +1,5 @@
 ################################
-#Primary Authors: Josiah Blackwell-Lipkind, David S. Lamb, Alison Link, Ian Berg, Kevin Zhang, Sophie Abo, and Scott B. Smith
+#Primary Authors: Josiah Blackwell-Lipkind, David S. Lamb, Alison Link, Ian Berg, Kevin Zhang, Sophie Abo, Scott B. Smith, and Peter Wilke
 #Developed by the USDOT Volpe Center 
 #Sponsored by FHWA
 ##################################
@@ -15,8 +15,8 @@ import traceback
 
 
 #GLOBALS
-TOOLBOX_VERSION = "Prerelease"
-OSM_LICENSE = "OpenStreetMap® is open data, licensed under the Open Data Commons Open Database License (ODbL) by the OpenStreetMap Foundation (OSMF).\nYou are free to copy, distribute, transmit and adapt our data, as long as you credit OpenStreetMap and its contributors.\nIf you alter or build upon our data, you may distribute the result only under the same licence.\nThe full legal code explains your rights and responsibilities."
+TOOLBOX_VERSION = "2026.12.0"
+OSM_LICENSE = "OpenStreetMap® is open data, licensed under the Open Data Commons \nOpen Database License (ODbL) by the OpenStreetMap Foundation (OSMF). \nYou are free to copy, distribute, transmit and adapt our data, \nas long as you credit OpenStreetMap and its contributors. If you \nalter or build upon our data, you may distribute the result only under \nthe same licence: https://www.openstreetmap.org/copyright."
 PROJECT_FILE = Path(__file__).parents[0] / "projects.json"
 
 
@@ -179,8 +179,32 @@ class osm_download:
             direction="Input")
         params.append(nameforfile)
 
+        osm_source = arcpy.Parameter(
+            displayName="OSM Data Source",
+            name="osm_source",
+            datatype="GPString",
+            parameterType="Required",
+            direction="Input")
+        osm_source.filter.type = "ValueList"
+        osm_source.filter.list = [
+            "Overpass API (Automatic Download)",
+            "Local OSM XML File (.osm)"
+        ]
+        osm_source.value = "Overpass API (Automatic Download)"
+        params.append(osm_source)
+
+        local_osm_file = arcpy.Parameter(
+            displayName="Local OSM XML File",
+            name="local_osm_file",
+            datatype="DEFile",
+            parameterType="Optional",
+            direction="Input")
+        local_osm_file.filter.list = ["osm"]
+        local_osm_file.enabled = False
+        params.append(local_osm_file)
+
         dataExtent = arcpy.Parameter(
-            displayName="Download Extent (Miles from Project Center)",
+            displayName="Coverage Extent (Miles from Project Center)",
             name="dataExtent",
             datatype="GPDouble",
             parameterType="Required",
@@ -188,8 +212,16 @@ class osm_download:
         dataExtent.value = 26.5
         params.append(dataExtent)
 
+        overpass_contact = arcpy.Parameter(
+            displayName="Contact Email or Website for Overpass Request",
+            name="overpass_contact",
+            datatype="GPString",
+            parameterType="Optional",
+            direction="Input")
+        params.append(overpass_contact)
+
         slat = arcpy.Parameter(
-            displayName="Download Center Latitude",
+            displayName="Center Latitude",
             name="slat",
             datatype="GPString",
             parameterType="Required",
@@ -197,12 +229,21 @@ class osm_download:
         params.append(slat)
 
         wlong = arcpy.Parameter(
-            displayName="Download Center Longitude",
+            displayName="Center Longitude",
             name="wlong",
             datatype="GPString",
             parameterType="Required",
             direction="Input")
         params.append(wlong)
+
+        overpass_usage = arcpy.Parameter(
+            displayName="Overpass API Usage",
+            name="overpass_usage",
+            datatype="GPString",
+            parameterType="Optional",
+            direction="Output")
+        overpass_usage.value = "If you are using Overpass, please limit the size and number of requests \nper day as much as possible to reduce demand on the Overpass servers. \nSee https://overpass-api.de/."
+        params.append(overpass_usage)
 
         license_info = arcpy.Parameter(
             displayName="Use of OpenStreetMap Data",
@@ -243,8 +284,17 @@ class osm_download:
 
     def updateParameters(self, parameters):
         """Modify the values and properties of parameters before internal
-        validation is performed.  This method is called whenever a parameter
-        has been changed."""
+        validation is performed."""
+
+        if len(parameters) > 3:
+            use_local_osm = parameters[2].valueAsText == "Local OSM XML File (.osm)"
+            parameters[3].enabled = use_local_osm
+            parameters[5].enabled = not use_local_osm
+
+            if not use_local_osm:
+                parameters[3].value = None
+            else:
+                parameters[5].value = None
 
         return
 
@@ -273,8 +323,20 @@ class osm_download:
                     warnings += 1
                 if warnings > 0:
                     parameters[1].setWarningMessage(warningMessage)
+        if len(parameters) > 3:
+            use_local_osm = parameters[2].valueAsText == "Local OSM XML File (.osm)"
 
-        return
+            if parameters[2].valueAsText == "Overpass API (Automatic Download)":
+                if parameters[4].value and float(parameters[4].value) > 30:
+                    parameters[4].setWarningMessage("To reduce the burden on Overpass servers, please keep your requests to 30 miles or less. If you need a larger area, please import your own .osm files.")
+
+            if use_local_osm:
+                if not parameters[3].valueAsText:
+                    parameters[3].setErrorMessage("Select a local .osm XML file.")
+                elif not parameters[3].valueAsText.lower().endswith(".osm"):
+                    parameters[3].setErrorMessage("The local OSM input must be an .osm XML file.")
+            elif parameters[5].valueAsText and ("\n" in parameters[5].valueAsText or "\r" in parameters[5].valueAsText):
+                parameters[5].setErrorMessage("Contact information cannot contain line breaks.")
 
         return
 
@@ -306,15 +368,17 @@ class osm_download:
                 arcpy.AddError(f"The project name {outName} already exists.")
                 return
 
-            radius_destination = float(parameters[2].value)
-            centroid_y = float(parameters[3].value)
-            centroid_x = float(parameters[4].value)
+            use_local_osm = parameters[2].valueAsText == "Local OSM XML File (.osm)"
+
+            radius_destination = float(parameters[4].value)
+            centroid_y = float(parameters[6].value)
+            centroid_x = float(parameters[7].value)
             arcpy.AddMessage((centroid_x, centroid_y))
             project["latitude"] = centroid_y
             project["longitude"] = centroid_x
             project["radius"] = radius_destination
 
-            if radius_destination > 5:
+            if radius_destination > 5 and not use_local_osm:
                 arcpy.AddMessage("Note: Downloading OpenStreetMap data will take several minutes with large study areas.")
             else:
                 pass
@@ -346,13 +410,30 @@ class osm_download:
             projectFolder.mkdir(exist_ok=True)
             project["path"] = str(projectFolder)
             fgdb = helper_functions.drop_add_fgdb(projectFolder, f"{outName}_data.gdb")
+            osm_source = parameters[2].valueAsText
+            local_osm_file = parameters[3].valueAsText
+            overpass_contact = parameters[5].valueAsText
+            overpass_contact = overpass_contact.strip() if overpass_contact else None
 
-            dl = data_downloader.osm_overpass_ways(projectFolder, messages)
-            waysxml = dl.download_data_bbox(ll_lat, ll_long, ur_lat, ur_long, outName)
+            if osm_source == "Local OSM XML File (.osm)":
+                if not local_osm_file:
+                    arcpy.AddError("Select a local .osm XML file.")
+                    return
 
+                dl = data_downloader.osm_local_xml(projectFolder, messages)
+                waysxml, poixml, waterxml = dl.convert_data_bbox(Path(local_osm_file), ll_lat, ll_long, ur_lat, ur_long, outName)
 
-            dl = data_downloader.osm_overpass_poi(projectFolder, messages)
-            poixml = dl.download_data_bbox(ll_lat, ll_long, ur_lat, ur_long, outName)
+            else:
+                dl = data_downloader.osm_overpass_ways(projectFolder, messages)
+                if overpass_contact:
+                    dl.overpass_user_agent = f"{dl.overpass_user_agent} ({overpass_contact})"
+                arcpy.AddMessage(f"Overpass User-Agent: {dl.overpass_user_agent}")
+                waysxml = dl.download_data_bbox(ll_lat, ll_long, ur_lat, ur_long, outName)
+
+                dl = data_downloader.osm_overpass_poi(projectFolder, messages)
+                if overpass_contact:
+                    dl.overpass_user_agent = f"{dl.overpass_user_agent} ({overpass_contact})"
+                poixml = dl.download_data_bbox(ll_lat, ll_long, ur_lat, ur_long, outName)
             
 
             project_polygon = arcpy.Polygon(arcpy.Array([arcpy.Point(ll_long, ll_lat),
@@ -385,8 +466,11 @@ class osm_download:
             time.sleep(45)
             arcpy.AddMessage("Creating waterbodies....")
             
-            dl = data_downloader.osm_overpass_water(projectFolder, messages)
-            waterxml = dl.download_data_bbox(ll_lat, ll_long, ur_lat, ur_long, outName)
+            if osm_source != "Local OSM XML File (.osm)":
+                dl = data_downloader.osm_overpass_water(projectFolder, messages)
+                if overpass_contact:
+                    dl.overpass_user_agent = f"{dl.overpass_user_agent} ({overpass_contact})"
+                waterxml = dl.download_data_bbox(ll_lat, ll_long, ur_lat, ur_long, outName)
             oneMB = 1048576
             if None in [waterxml, poixml, waysxml]:
                 arcpy.AddWarning("Downloading file failure.")
@@ -627,6 +711,24 @@ class osm_poi_data:
 
         return params
 
+    def updateMessages(self, parameters):
+        # Index 2 corresponds to the 'poi_categories' parameter
+        if parameters[2].value:
+            # Handle both list and semicolon-separated string inputs from the UI
+            categories = parameters[2].values
+            if isinstance(categories, str):
+                categories = categories.split(";")
+            
+            for cat in categories:
+                # Clean up whitespace or accidental quotes
+                clean_cat = str(cat).strip().strip("'\"")
+                
+                # Check if the first character is a number
+                if clean_cat and clean_cat[0].isdigit():
+                    parameters[2].setErrorMessage(f"Category '{clean_cat}' is invalid. Field names must start with a letter.")
+                    break
+        return
+
     def execute(self, parameters, messages):
         import data_osm_processor
         from static_tools import helper_functions
@@ -850,10 +952,10 @@ class generate_scenario_networks:
     def __init__(self):
         """Initialize tool label, description, category and prepare variables."""
 
-        self.label = "2A. Create Project Scenario Dataset"
+        self.label = "2A. Create or Copy Project Scenario Dataset"
         self.description = ""
         self.ProjFolder = ""
-        self.category = "2 - Create Project Scenarios and Edit Network"
+        self.category = "2 - Create or Copy Project Scenarios and Edit Network"
         self.schema_info = load_schema()
         self.settings_info = load_json_settings()
         self.projects = maintenance.package_project.get_project_data(PROJECT_FILE)
@@ -875,8 +977,29 @@ class generate_scenario_networks:
         directory.filter.list = list(self.projects.keys())
         params.append(directory)
 
+        scenario_mode = arcpy.Parameter(
+            displayName="Scenario Creation Mode",
+            name="scenario_mode",
+            datatype="GPString",
+            parameterType="Required",
+            direction="Input")
+        scenario_mode.filter.list = ["New scenario", "Copy existing scenario"]
+        scenario_mode.value = "New scenario"
+        params.append(scenario_mode)
+
+        # Source Scenario Dropdown
+        source_scenario = arcpy.Parameter(
+            displayName="Existing Scenario to Copy",
+            name="source_scenario",
+            datatype="GPString",
+            parameterType="Optional",
+            direction="Input")
+        source_scenario.filter.list = []
+        source_scenario.enabled = False
+        params.append(source_scenario)
+
         nameforfc = arcpy.Parameter(
-            displayName="Prefix",
+            displayName="Scenario Name",
             name="name_for_fc",
             datatype="GPString",
             parameterType="Required",
@@ -951,10 +1074,10 @@ class generate_scenario_networks:
         outputPath = Path(self.projects[proj_name_param]["path"])
         projName = outputPath.name.replace("_project", "")
         fgdb = outputPath / f"{projName}_data.gdb"
-        scenario_name = parameters[1].valueAsText.replace(" ", "_")
-        scenario_lat = float(parameters[3].value)
-        scenario_lon = float(parameters[4].value)
-        buffer_miles = parameters[5].value
+        scenario_name = parameters[3].valueAsText.replace(" ", "_")
+        scenario_lat = float(parameters[5].value)
+        scenario_lon = float(parameters[6].value)
+        buffer_miles = parameters[7].value
         sr = helper_functions.get_wgs84_sr()
 
         scenario_centroid = arcpy.PointGeometry(arcpy.Point(scenario_lon, scenario_lat), sr)
@@ -993,41 +1116,83 @@ class generate_scenario_networks:
             None
         """
         from managers import POICategoryManager
-        if parameters[0].altered and not parameters[0].hasBeenValidated:
-            proj_name = parameters[0].valueAsText
+        
+        selected_project = parameters[0]
+        
+        if selected_project.altered and not selected_project.hasBeenValidated:
+            proj_name = selected_project.valueAsText
             outputPath = Path(self.projects[proj_name]["path"])
             
             projName = outputPath.name.replace("_project", "")
             fgdb = outputPath / f"{projName}_data.gdb"
-            # scenario_table = fgdb / self.schema_info["fc_scenario_table"]
+            scenario_table = fgdb / self.schema_info["fc_scenario_table"]
             pcm = POICategoryManager(outputPath, fgdb)
             if self.loaded_defaults is False:
                 self.loaded_defaults = True
 
-            # # ensure arcpy gets a string path
-            # if arcpy.Exists(str(scenario_table)):
-            #     self.scenarios = [row[0] for row in arcpy.da.SearchCursor(str(scenario_table), [self.schema_info["field_name_scenario_name"]])]
-                
-                # if parameters[1].valueAsText in self.scenarios:
-                #     idx = 1
-                #     while True:
-                #         newName = f"Scenario_{idx}"
-                #         if newName not in self.scenarios:
-                #             parameters[1].value = newName
-                #             break
-                #         idx += 1
+            # ensure arcpy gets a string path
+            # fetch existing scenarios
+            if arcpy.Exists(str(scenario_table)):
+                self.scenarios = [row[0] for row in arcpy.da.SearchCursor(str(scenario_table), [self.schema_info["field_name_scenario_name"]])]
+            else:
+                self.scenarios = []
 
-            parameters[3].value = self.projects[proj_name]["latitude"]
-            parameters[4].value = self.projects[proj_name]["longitude"]
-            parameters[5].value = self.projects[proj_name]["radius"]
-            parameters[5].filter.type = "Range"
-            parameters[5].filter.list = [0, self.projects[proj_name]["radius"]]
-            parameters[7].filter.list = pcm.get_categories()
-            parameters[7].values = pcm.get_categories()
+            # Populate the Source Scenario dropdown with the fetched scenarios
+            parameters[2].filter.list = self.scenarios
+            parameters[5].value = self.projects[proj_name]["latitude"]
+            parameters[6].value = self.projects[proj_name]["longitude"]
+            parameters[7].value = self.projects[proj_name]["radius"]
+            parameters[7].filter.type = "Range"
+            parameters[7].filter.list = [0, self.projects[proj_name]["radius"]]
+            parameters[9].filter.list = pcm.get_categories()
+            parameters[9].values = pcm.get_categories()
 
-            #if parameters[1].valueAsText in self.scenarios:
+        # Update UI if if project is selected
+        if selected_project.value:
+            scenario_creation_mode = parameters[1].valueAsText
+            source_scenario = parameters[2]
+            source_scenario_name_cleaned = (source_scenario.valueAsText or "").strip().lower()
+            existing_scenarios = [s.lower() for s in (source_scenario.filter.list or [])] # Pull existing scenario list from parameter 2
+            new_scenario_name = parameters[3]
+
+            # Toggle parameter 4 (overwrite checkbox) based on duplicate check
+            new_scenario_name_cleaned = (new_scenario_name.valueAsText or "").strip().lower()
+            if new_scenario_name_cleaned and new_scenario_name_cleaned in existing_scenarios:
+                # If we're in "Copy existing scenario" mode and the user is trying to name their new scenario 
+                # with the same name as the one they're copying, don't activate the overwrite option
+                if scenario_creation_mode == "Copy existing scenario" and new_scenario_name_cleaned == source_scenario_name_cleaned:
+                    parameters[4].enabled = False
+                    parameters[4].value = False  # Reset checkbox when hidden
+                else:
+                    # Toggle on the overwrite option
+                    parameters[4].enabled = True
+            else:
+                parameters[4].enabled = False
+                parameters[4].value = False  # Reset checkbox when hidden
+            
+            # Toggle on additional parameters based on which scenario creation mode is activated
+            if scenario_creation_mode == "Copy existing scenario":
+                source_scenario.enabled = True
                 
-            #    parameters[1].setErrorMessage("This scenario name already exists.")
+                # Auto-populate the new name based on existing scenario
+                if source_scenario.valueAsText and source_scenario.altered and not source_scenario.hasBeenValidated:
+                    new_scenario_name.value = f"{source_scenario.valueAsText}_copy"
+                    
+                # Hide all "New scenario" parameters that aren't relevant to "Copy existing scenario" 
+                # (Overwrite checkbox, Lat, Long, Radius, Categories, etc.)
+                for i in range(5, len(parameters)):
+                    parameters[i].enabled = False
+                    
+            else:
+                # "New scenario" mode
+                source_scenario.enabled = False
+                # Clear out any previous selection
+                source_scenario.value = None
+                
+                # Show all "New scenario" parameters
+                for i in range(5, len(parameters)):
+                    parameters[i].enabled = True
+
         return
 
     def updateMessages(self, parameters):
@@ -1038,37 +1203,46 @@ class generate_scenario_networks:
         Args:
             parameters (list): values for each parameter defined in getParameterInfo()
         """
+        selected_project = parameters[0]
+        scenario_creation_mode = parameters[1].valueAsText
+        source_scenario = parameters[2]
+        source_scenario_name_cleaned = (source_scenario.valueAsText or "").strip().lower()
+        existing_scenarios = [s.lower() for s in (source_scenario.filter.list or [])] # Pull existing scenario list from parameter 2
+        new_scenario_name = parameters[3]
+        new_scenario_name_cleaned = (new_scenario_name.valueAsText or "").strip().lower()
+        overwrite = parameters[4]
+        scenario_radius = parameters[7]
 
-        if parameters[0].value and parameters[5].value:
-            if parameters[5].value > self.projects[parameters[0].valueAsText]["radius"]:
-                parameters[5].setErrorMessage(f"Scenario radius is larger than the project radius of {self.projects[parameters[0].valueAsText]['radius']} miles.")
+        if selected_project.value and scenario_radius.value:
+            if scenario_radius.value > self.projects[selected_project.valueAsText]["radius"]:
+                scenario_radius.setErrorMessage(f"Scenario radius is larger than the project radius of {self.projects[parameters[0].valueAsText]['radius']} miles.")
 
-        if parameters[1].altered:
-            if parameters[0].value:
-                proj_name = parameters[0].valueAsText
-                outputPath = Path(self.projects[proj_name]["path"])
-                projName = outputPath.name.replace("_project", "")
-                fgdb = outputPath / f"{projName}_data.gdb"
-                scenario_table = fgdb / self.schema_info["fc_scenario_table"]
-                # ensure arcpy gets a string path
-                if arcpy.Exists(str(scenario_table)):
-                    self.scenarios = [row[0] for row in arcpy.da.SearchCursor(str(scenario_table), [self.schema_info["field_name_scenario_name"]])]
+        if new_scenario_name.altered:
+            if selected_project.value:
+                if new_scenario_name_cleaned and new_scenario_name_cleaned in existing_scenarios:
+                    if scenario_creation_mode == "Copy existing scenario" and new_scenario_name_cleaned == source_scenario_name_cleaned:
+                        # If the user is trying to copy a scenario and and give it the same name as the source scenario, throw a special error
+                        new_scenario_name.setErrorMessage("The Scenario Name cannot be the same as the scenario you are copying. Please choose a unique name.")
+                    elif overwrite.value is True:
+                        # If the overwrite checkbox is turned on, give a warning that the existing scenario will be overwritten 
+                        new_scenario_name.setWarningMessage("A scenario with this name already exists. You have selected to overwrite this scenario. Running this step will overwrite existing data.")
+                    else:
+                        # Otherwise give an error
+                        new_scenario_name.setErrorMessage("A scenario with this name already exists. Please choose a unique name, or select the checkbox below to overwrite the existing scenario.")
 
-                if parameters[1].valueAsText in self.scenarios:
-                    parameters[1].setErrorMessage("This scenario name already exists. Either rename this Scenario or use the Remove Scenario tool to delete the existing Scenario of the same name.")
-        
-        if parameters[0].value:
+        if selected_project.value:
             coverage_check_results = self.check_coverage_area(parameters)
             if coverage_check_results[0] is False:
                 coverage_area_message = "The Scenario coverage area is not entirely contained within the Project coverage area. Analysis results may be incomplete if this is not addressed. To correct this issue, choose a Scenario center latitude and longitude that is closer to the center of your Project coverage area."
-                parameters[3].setWarningMessage(coverage_area_message)
-                parameters[4].setWarningMessage(coverage_area_message)
-                
+                parameters[5].setWarningMessage(coverage_area_message)
+                parameters[6].setWarningMessage(coverage_area_message)
+
         return
     
     def execute(self, parameters, messages):
         """The source code of the tool."""
 
+        from datetime import datetime
         import data_scenario_processor
         from static_tools import helper_functions
         from messenger import custMessenger
@@ -1081,48 +1255,135 @@ class generate_scenario_networks:
             outputPath = Path(self.projects[proj_name_param]["path"])
             projName = outputPath.name.replace("_project", "")
             fgdb = outputPath / f"{projName}_data.gdb"
-            scenario_name = parameters[1].valueAsText.replace(" ", "_")
-            scenario_lat = float(parameters[3].value)
-            scenario_lon = float(parameters[4].value)
-            buffer_miles = parameters[5].value
-            modes = parameters[6].values
-            categories = parameters[7].values
+            scenario_creation_mode = parameters[1].valueAsText
+            scenario_name = parameters[3].valueAsText.replace(" ", "_")
+            scenario_lat = float(parameters[5].value)
+            scenario_lon = float(parameters[6].value)
+            buffer_miles = parameters[7].value
+            modes = parameters[8].values
+            categories = parameters[9].values
             scenario_table = fgdb / self.schema_info["fc_scenario_table"]
             if arcpy.Exists(str(scenario_table)):
                 self.scenarios = [row[0] for row in arcpy.da.SearchCursor(str(scenario_table), [self.schema_info["field_name_scenario_name"]])]
             sr = helper_functions.get_wgs84_sr()
 
+            # Delete the scenario's existing metadata in the scenario table if the scenario already exists
             if scenario_name in self.scenarios:
                 arcpy.AddWarning(f"Existing scenario names: {','.join(self.scenarios)}")
-                arcpy.AddError(f"The scenario name {scenario_name} already exists, please use a distinct name.")
-                return
+                arcpy.AddWarning(f"The scenario name {scenario_name} already exists. The scenario will be overwritten.")
+                try:
+                    # Remove the existing entry in the scenario table
+                    field_scenario_name = self.schema_info["field_name_scenario_name"]
+                    delimited_field = arcpy.AddFieldDelimiters(str(scenario_table), field_scenario_name)
+                    where_clause = f"{delimited_field} = '{scenario_name}'"
 
-            arcpy.AddMessage(modes)
-            projName = outputPath.name.replace("_project", "")
-            fgdb = outputPath / f"{projName}_data.gdb"
+                    with arcpy.da.UpdateCursor(str(scenario_table), [field_scenario_name, "gdb_name"], where_clause=where_clause) as cursor:
+                        for row in cursor:
+                            cursor.deleteRow()
+
+                except Exception as e:
+                    arcpy.AddError(f"Couldn't overwrite the scenario ({e}). Use the Remove Scenario tool to manually remove the scenario and try again.")
+                    return
+         
             same_version = helper_functions.tool_project_version_check(fgdb, TOOLBOX_VERSION)
             if same_version is False:
                 arcpy.AddWarning("The project database was not created under the same version of the current tool. This may cause unexpected errors. Consider upgrading the project or recreating it.")
             
-            # if create_buffer is False:
-            #     buffer_miles = None
+            if scenario_creation_mode == "Copy existing scenario":
+                source_scenario = parameters[2].valueAsText
+                
+                # Define paths
+                source_gdb = outputPath / source_scenario / f"{source_scenario}.gdb"
+                target_gdb = outputPath / scenario_name / f"{scenario_name}.gdb"
+                
+               # Generate the new scenario folder
+                target_folder = outputPath / scenario_name
+                if not target_folder.exists():
+                    target_folder.mkdir(parents=True)
+                
+                # Copy the entire source GDB to the new target GDB path
+                arcpy.AddMessage(f"Cloning entire geodatabase from {source_scenario} to {scenario_name}...")
+                arcpy.management.Copy(str(source_gdb), str(target_gdb))
 
-            scenario = data_scenario_processor.scenario(arcpy.mp.ArcGISProject("CURRENT"),
+                # If the scenario contains a "networks" table (generated in Step 3), we need to drop it from the gdb
+                # or it will cause conflicts when running Step 3
+                networks_table = target_gdb / "networks"
+                if arcpy.Exists(str(networks_table)):
+                    arcpy.AddMessage("Removing existing 'networks' table from cloned geodatabase to avoid conflicts in Step 3")
+                    arcpy.management.Delete(str(networks_table))
+                
+                # Final check and warnings
+                # Alert the user if any of these feature classes is missing from the copied version of the scenario,
+                # so they're aware that they may need to re-run some of Step 2
+                items_to_check = [
+                    self.schema_info["fc_name_scenario_coverage_area"], # "scenario_coverage_area"
+                    self.schema_info["fc_name_scenario_nodes"], # "scenario_network_nodes" 
+                    self.schema_info["fc_name_scenario_ways"], # "scenario_network_ways"
+                    self.schema_info["fc_name_baseline_reference_ways"], # "scenario_network_ways_baseline_reference",
+                    self.schema_info["fc_name_scenario_pois_nodes"], # "scenario_pois_nodes"
+                    self.schema_info["fc_name_census_block"], # "census_block_polygons"
+                    self.schema_info["fc_name_census_block_prj"], # "census_block_polygons_projected"
+                    self.schema_info["fc_name_custom_origin_points"], # "custom_origin_points_template"
+                    self.schema_info["fc_name_custom_origin_polygons"], # "custom_origin_polygons_template"
+                    self.schema_info["fc_name_origin_nodes"], # "origin_nodes"
+                    self.schema_info["fc_name_integrated_network"], # "integrated_network_for_analysis"
+                    self.schema_info["fc_name_integrated_nodes"], #"integrated_nodes_for_analysis"
+                    "scenario_project_changes", # need to make sure this is present because maps in the reports depend on this
+                    self.schema_info["fc_matched_poi_table"], # "network_nodes_to_poi_match"
+                    self.schema_info["fc_matched_poi_summary_table"] # network_nodes_to_poi_match_summary
+                    # These are also generated, but we don't need to alert the user if they're missing
+                    # "integrate_vertex_report"
+                    # "connectors_graph"
+                ]
+                
+                arcpy.env.workspace = str(target_gdb)
+                existing_items = set((arcpy.ListFeatureClasses() or []) + (arcpy.ListTables() or []))
+                missing_items = [fc for fc in items_to_check if fc not in existing_items]
+                        
+                if missing_items:
+                    arcpy.AddWarning(
+                        f"The cloned scenario is missing the following feature classes: "
+                        f"{', '.join(missing_items)}. You may need to run subsequent steps to generate them."
+                    )
+                
+                # Copy scenario metadata
+                arcpy.AddMessage("Copying scenario metadata...")
+                fields = [f.name for f in arcpy.ListFields(str(scenario_table)) if f.type not in ['OID', 'Geometry', 'GlobalID']]
+                if "scenario_name" in fields:
+                    name_idx = fields.index("scenario_name")
+                    gdb_idx = fields.index("gdb_name")
+                    creation_date_idx = fields.index("creation_date")
+                    
+                    # Read the source row and write it as a new row
+                    with arcpy.da.SearchCursor(str(scenario_table), fields, f"scenario_name = '{source_scenario}'") as scursor:
+                        for row in scursor:
+                            new_row = list(row)
+                            new_row[name_idx] = scenario_name
+                            new_row[gdb_idx] = f"{scenario_name}.gdb"
+                            new_row[creation_date_idx] = datetime.now()
+                            
+                            with arcpy.da.InsertCursor(str(scenario_table), fields) as icursor:
+                                icursor.insertRow(new_row)
+
+            else:
+                # Create new scenario
+                arcpy.AddMessage(modes)
+                scenario = data_scenario_processor.scenario(arcpy.mp.ArcGISProject("CURRENT"),
                                                         outputPath, fgdb, scenario_name,
                                                         buffer_miles, modes,
                                                         scenario_lat, scenario_lon,
-                                                        categories)
-            scenario.check_category_counts()
-            scenario.create_scenario_gdb()
-            messages = custMessenger(custTypes.ARCPYMESSAGE)
+                                                        categories)         
+                scenario.check_category_counts()
+                scenario.create_scenario_gdb()
+                messages = custMessenger(custTypes.ARCPYMESSAGE)
 
-            coverage_check_results = self.check_coverage_area(parameters)
-            if coverage_check_results[0] is False:
-                arcpy.AddWarning("The Scenario coverage area is not entirely contained within the Project coverage area. Analysis results may be incomplete if this is not addressed. To correct this issue, re-run this step with a smaller Scenario radius and/or a Scenario center latitude and longitude that is closer to the center of the Project coverage area. Or, re-run from Step 1A to generate a new Project with a larger radius that can fully contain the desired Scenario.")
+                coverage_check_results = self.check_coverage_area(parameters)
+                if coverage_check_results[0] is False:
+                    arcpy.AddWarning("The Scenario coverage area is not entirely contained within the Project coverage area. Analysis results may be incomplete if this is not addressed. To correct this issue, re-run this step with a smaller Scenario radius and/or a Scenario center latitude and longitude that is closer to the center of the Project coverage area. Or, re-run from Step 1A to generate a new Project with a larger radius that can fully contain the desired Scenario.")
 
-            arcpy.AddMessage("Creating scenario coverage area feature class.")
-            scenario_coverage_area_fc = coverage_check_results[1]
-            arcpy.management.CopyFeatures(scenario_coverage_area_fc, str(scenario.scenario_fgdb / self.schema_info["fc_name_scenario_coverage_area"]))
+                arcpy.AddMessage("Creating scenario coverage area feature class.")
+                scenario_coverage_area_fc = coverage_check_results[1]
+                arcpy.management.CopyFeatures(scenario_coverage_area_fc, str(scenario.scenario_fgdb / self.schema_info["fc_name_scenario_coverage_area"]))
 
         except Exception as e:
             arcpy.AddError(str(e))
@@ -1142,7 +1403,7 @@ class manual_edits:
         self.label = "2B. Make Manual Edits to Scenario Network"
         self.description = ""
         self.ProjFolder = None
-        self.category = "2 - Create Project Scenarios and Edit Network"
+        self.category = "2 - Create or Copy Project Scenarios and Edit Network"
         self.schema_info = load_schema()
         self.projects = maintenance.package_project.get_project_data(PROJECT_FILE)
         
@@ -1188,13 +1449,11 @@ class manual_edits:
         See the User Guide for more guidance.
 
         -1: Prepare Network Layer for Editing
-        -2: Make Changes to Scenario’s Original Network, If Existing Data 
-            is Incomplete or Inaccurate
-        -3: Mark Links that are Removed in the Scenario
-        -4: Sketch Out New Links for Additional Infrastructure
-        -5: Copy Existing Link Geometries and Update Attributes
-        -6: Assign Link Attribute Values
-        -7: Final Checks"""
+        -2: Mark Links that are Removed in the Scenario
+        -3: Draw New Links for Additional Infrastructure
+        -4: Update Link Attributes or Geometries
+        -5: Assign Link Attribute Values
+        -6: Final Checks"""
         
         params.append(p)
 
@@ -1228,7 +1487,6 @@ class manual_edits:
         proj_name = parameters[0].valueAsText
         outputPath = Path(self.projects[proj_name]["path"])
         scenarioName = parameters[1].valueAsText
-        inputNetwork = None
         projName = outputPath.name.replace("_project", "")
         fgdb = outputPath / f"{projName}_data.gdb"
         scenario_fgdb = outputPath / scenarioName / f"{scenarioName}.gdb"
@@ -1291,7 +1549,7 @@ class integrate_changes_data:
         self.label = "2C. Integrate Manual Edits into Scenario Network"
         self.description = ""
         self.ProjFolder = None
-        self.category = "2 - Create Project Scenarios and Edit Network"
+        self.category = "2 - Create or Copy Project Scenarios and Edit Network"
         self.schema_info = load_schema()
         self.projects = maintenance.package_project.get_project_data(PROJECT_FILE)
         
@@ -1378,7 +1636,7 @@ class integrate_changes_data:
             proj_name = parameters[0].valueAsText
             outputPath = Path(self.projects[proj_name]["path"])
             scenarioName = parameters[1].valueAsText
-            inputNetwork = None
+            network_copy_for_integration = None
             projName = outputPath.name.replace("_project", "")
             fgdb = outputPath / f"{projName}_data.gdb"
             same_version = helper_functions.tool_project_version_check(fgdb, TOOLBOX_VERSION)
@@ -1406,33 +1664,33 @@ class integrate_changes_data:
             integrate_obj = data_scenario_processor.integrate_scenario(outputPath, fgdb, scenarioName)
             arcpy.AddMessage("Creating new feature classes")
             integrate_obj.create_output_fcs()
-            inputNetwork1 = parameters[2].valueAsText 
-             # use valueAsText if the value is a URL string
-            arcpy.AddMessage(f"Input network URL or path: {inputNetwork1}")
-            temp_layer_name = "tempLayerForCopy"
-            try:
-                arcpy.MakeFeatureLayer_management(inputNetwork1, temp_layer_name)
-                arcpy.AddMessage("Successfully created feature layer.")
-            except Exception as e:
-                arcpy.AddError(f"Failed to create feature layer from input: {e}")
-                return
+            user_edited_network = parameters[2].valueAsText 
+            # use valueAsText if the value is a URL string
+            arcpy.AddMessage(f"Input network URL or path: {user_edited_network}")
+
+            # save a pointer to the user edited network so we can directly update its action field to reflect user edits
+            # call from data_scenario_processor using "self"
+            integrate_obj.user_edited_network = parameters[2].value
+
+            # make a copy of the user edited network that creates a new editable copy on which to perform integration operations without directly changing the user's copy
+            # this gets called "inputNetwork" through the rest of the integration script
             temp_fc = str(fgdb / "temp_inputNetwork_copy")
             if arcpy.Exists(temp_fc):
                 arcpy.Delete_management(temp_fc)
             try:
-                inputNetwork = arcpy.CopyFeatures_management(temp_layer_name, temp_fc)
+                network_copy_for_integration = arcpy.CopyFeatures_management(parameters[2].value, temp_fc)
                 arcpy.AddMessage("Successfully copied features.")
             except Exception as e:
                 arcpy.AddError(f"Failed to copy features: {e}")
                 return
-            desc = arcpy.Describe(inputNetwork)
+            desc = arcpy.Describe(network_copy_for_integration)
             if desc.SpatialReference.factoryCode != integrate_obj.utmsr.factoryCode:
                 arcpy.AddMessage(f"Mismatched coordinate systems. Projecting to {integrate_obj.utmsr.name}")
                 if arcpy.Exists(str(integrate_obj.scenario_fgdb / "temporary_projected_copy")):
                     arcpy.Delete_management(str(integrate_obj.scenario_fgdb / "temporary_projected_copy"))
-                inputNetwork = arcpy.Project_management(inputNetwork, str(integrate_obj.scenario_fgdb / "temporary_projected_copy"), integrate_obj.utmsr)
+                network_copy_for_integration = arcpy.Project_management(network_copy_for_integration, str(integrate_obj.scenario_fgdb / "temporary_projected_copy"), integrate_obj.utmsr)
             arcpy.AddMessage("Beginning integration process...")
-            integrate_obj.integrate_network(inputNetwork)
+            integrate_obj.integrate_network(network_copy_for_integration)
 
             if split_lines is True:
                 arcpy.AddMessage("Splitting lines longer than specified length")
@@ -1447,8 +1705,6 @@ class integrate_changes_data:
                 arcpy.Delete_management(temp_fc)
             if arcpy.Exists(str(integrate_obj.scenario_fgdb / "temporary_projected_copy")):
                 arcpy.Delete_management(str(integrate_obj.scenario_fgdb / "temporary_projected_copy"))
-            if arcpy.Exists(temp_layer_name):
-                arcpy.Delete_management(temp_layer_name)
             
         except Exception as e:
             arcpy.AddError(str(e))
@@ -1493,7 +1749,7 @@ class centroid_connectors:
         self.label = "2D. Identify Origins and Create Connectors"
         self.description = ""
         self.ProjFolder = ""
-        self.category = "2 - Create Project Scenarios and Edit Network"
+        self.category = "2 - Create or Copy Project Scenarios and Edit Network"
         self.schema_info = load_schema()
         self.projects = maintenance.package_project.get_project_data(PROJECT_FILE)
    
@@ -1907,7 +2163,7 @@ class match_to_nodes_data:
         Initialize tool label, category, and basic metadata.
         """
         self.label = "2E. Match POIs to Network Nodes"
-        self.category = "2 - Create Project Scenarios and Edit Network"
+        self.category = "2 - Create or Copy Project Scenarios and Edit Network"
         self.description = ""
         self.schema_info = load_schema()
         self.projects = maintenance.package_project.get_project_data(PROJECT_FILE)
@@ -2068,6 +2324,7 @@ class build_networks:
         self.ProjFolder = ""
         self.category = "3 - Analysis/Accessibility Measures"
         self.schema_info = load_schema()
+        self.settings_info = load_json_settings()
         self.projects = maintenance.package_project.get_project_data(PROJECT_FILE)
 
     def getParameterInfo(self):
@@ -2092,6 +2349,17 @@ class build_networks:
             direction="Input")
         scenarios.filter.list = []
         params.append(scenarios)
+
+        # networkType = arcpy.Parameter(
+        #     displayName="Pre/Post Network Type",
+        #     name="networkType",
+        #     datatype="GPString",
+        #     parameterType="Required",
+        #     direction="Input",
+        #     multiValue = True)
+        # networkType.filter.list = list(self.settings_info["net_type_name_matching"].keys())
+        # # networkType.value = "prenetwork"
+        # params.append(networkType)
 
         return params
 
@@ -2121,6 +2389,7 @@ class build_networks:
     def execute(self, parameters, messages): 
         #follows the following pattern: initialize network_manager (create_network_table() and get_existing_networks()) -> create_network() -> initialize network_class() -> set_fft() -> build_network() -> get_links() -> G.nx.Digraph() -> G.add_edges_from()
         import data_network
+        reload(data_network)
         from static_tools import helper_functions
         
         try:
@@ -2129,6 +2398,9 @@ class build_networks:
             scenario_name = parameters[1].valueAsText
             projName = outputPath.name.replace("_project", "")
             fgdb = outputPath / f"{projName}_data.gdb"
+            # networktypes = parameters[2].valueAsText.split(";")
+            # networktypes = [self.settings_info["net_type_name_matching"].get(lbl.replace("'",""),None) for lbl in networktypes]
+            networktypes = [self.schema_info["field_name_prenetwork"], self.schema_info["field_name_postnetwork"]]
             same_version = helper_functions.tool_project_version_check(fgdb, TOOLBOX_VERSION)
             if same_version is False:
                 arcpy.AddWarning("The project database was not created under the same version of the current tool. This may cause unexpected errors. Consider upgrading the project or recreating it.")
@@ -2137,27 +2409,27 @@ class build_networks:
             for m in scenario_mode[0].split("|"): #for modes and rebuild option selected in paramters, create the network if it doesn't exist or if rebuild is true
                 if m == "Personal Vehicle":
                     arcpy.AddMessage(f"Creating network for {m}")
-                    nm.create_network(data_network.network_manager.MODE_VEHICLE)
+                    nm.create_network(data_network.network_manager.MODE_VEHICLE, networks=networktypes)
 
                 if m == "Freight Truck":
                     arcpy.AddMessage(f"Creating network for {m}")
-                    nm.create_network(data_network.network_manager.MODE_TRUCK)
+                    nm.create_network(data_network.network_manager.MODE_TRUCK, networks=networktypes)
 
                 if m == "Bicycle":
                     arcpy.AddMessage(f"Creating network for {m}")
-                    nm.create_network(data_network.network_manager.MODE_BICYCLE)
+                    nm.create_network(data_network.network_manager.MODE_BICYCLE, networks=networktypes)
                 
                 if m == "Pedestrian":
                     arcpy.AddMessage(f"Creating network for {m}")
-                    nm.create_network(data_network.network_manager.MODE_PEDESTRIAN)
+                    nm.create_network(data_network.network_manager.MODE_PEDESTRIAN, networks=networktypes)
 
                 if m == "Low Stress Bicycle":
                     arcpy.AddMessage(f"Creating network for {m}")
-                    nm.create_network(data_network.network_manager.MODE_PREFERRED_BICYCLE)
+                    nm.create_network(data_network.network_manager.MODE_PREFERRED_BICYCLE, networks=networktypes)
 
                 if m == "Low Stress Pedestrian":
                     arcpy.AddMessage(f"Creating network for {m}")
-                    nm.create_network(data_network.network_manager.MODE_PREFERRED_PEDESTRIAN)
+                    nm.create_network(data_network.network_manager.MODE_PREFERRED_PEDESTRIAN, networks=networktypes)
             
         except Exception as e:
             arcpy.AddError(str(e))
@@ -2184,7 +2456,7 @@ class accessibility_distances:
         mi_vehicle (GPDouble): Maximum vehicle analysis scope in miles.
         mi_ped (GPDouble): Maximum pedestrian analysis scope in miles.
         mi_bike (GPDouble): Maximum bicycle analysis scope in miles.
-
+        networkType (GPString): Pre or Post network. Pre network for the current conditions.
     Side Effects:
         - Updates network datasets with calculated FFT.
         - Logs detailed warnings for scope exceedances or mismatched versions.
@@ -2204,6 +2476,7 @@ class accessibility_distances:
         self.description = ""
         self.category = "3 - Analysis/Accessibility Measures"
         self.schema_info = load_schema()
+        self.settings_info = load_json_settings()
         self.projects = maintenance.package_project.get_project_data(PROJECT_FILE)
 
     def getParameterInfo(self):
@@ -2252,6 +2525,16 @@ class accessibility_distances:
             direction="Input")
         params.append(mi_bike)        
 
+        # networkType = arcpy.Parameter(
+        #     displayName="Pre/Post Network Type",
+        #     name="networkType",
+        #     datatype="GPString",
+        #     parameterType="Required",
+        #     direction="Input",
+        #     multiValue = True)
+        # networkType.filter.list = list(self.settings_info["net_type_name_matching"].keys())
+        # # networkType.value = "prenetwork"
+        # params.append(networkType)
     
         return params
 
@@ -2353,6 +2636,10 @@ class accessibility_distances:
             veh_limit = parameters[2].value
             ped_limit = parameters[3].value
             bike_limit = parameters[4].value
+            #networktypes = parameters[5].valueAsText.split(";")
+            #networktypes = [self.settings_info["net_type_name_matching"].get(lbl.replace("'",""),None) for lbl in networktypes]
+            networktypes = [self.schema_info["field_name_prenetwork"], self.schema_info["field_name_postnetwork"]]
+            arcpy.AddMessage(networktypes)
             #modes = parameters[2].values
 
             projName = outputPath.name.replace("_project", "")
@@ -2370,22 +2657,22 @@ class accessibility_distances:
             for m in scenario_mode[0].split("|"):
 
                 if m == "Personal Vehicle":
-                    nm.process_distance_calculations(data_network.network_manager.MODE_VEHICLE, veh_limit, "fft")
+                    nm.process_distance_calculations(data_network.network_manager.MODE_VEHICLE, veh_limit, "fft", networktypes)
 
                 if m == "Freight Truck":
-                    nm.process_distance_calculations(data_network.network_manager.MODE_TRUCK, veh_limit, "fft")
+                    nm.process_distance_calculations(data_network.network_manager.MODE_TRUCK, veh_limit, "fft", networktypes)
 
                 if m == "Bicycle":
-                    nm.process_distance_calculations(data_network.network_manager.MODE_BICYCLE, bike_limit, "fft")
+                    nm.process_distance_calculations(data_network.network_manager.MODE_BICYCLE, bike_limit, "fft", networktypes)
                 
                 if m == "Pedestrian":
-                    nm.process_distance_calculations(data_network.network_manager.MODE_PEDESTRIAN, ped_limit, "fft")
+                    nm.process_distance_calculations(data_network.network_manager.MODE_PEDESTRIAN, ped_limit, "fft", networktypes)
 
                 if m == "Low Stress Bicycle":
-                    nm.process_distance_calculations(data_network.network_manager.MODE_PREFERRED_BICYCLE, bike_limit, "fft")
+                    nm.process_distance_calculations(data_network.network_manager.MODE_PREFERRED_BICYCLE, bike_limit, "fft", networktypes)
                 
                 if m == "Low Stress Pedestrian":
-                    nm.process_distance_calculations(data_network.network_manager.MODE_PREFERRED_PEDESTRIAN, ped_limit, "fft")
+                    nm.process_distance_calculations(data_network.network_manager.MODE_PREFERRED_PEDESTRIAN, ped_limit, "fft", networktypes)
             
         except Exception as e:
             arcpy.AddError(str(e))
@@ -3023,7 +3310,7 @@ class travel_shed_density:
             parameterType="Required",
             direction="Input",
             multiValue = True)
-        networkType.filter.list = ["prenetwork", "postnetwork"]
+        networkType.filter.list = [self.schema_info["field_name_prenetwork"], self.schema_info["field_name_postnetwork"]]
         networkType.value = "prenetwork"
         params.append(networkType)
 
@@ -3830,7 +4117,7 @@ class accessibility_measures_cumulative:
 
 
     def getParameterInfo(self):
-        
+        from datetime import datetime
         params = []
         # Project folder
         directory = arcpy.Parameter(
@@ -3895,6 +4182,26 @@ class accessibility_measures_cumulative:
         p_thresholds_cum.enabled = True
         params.append(p_thresholds_cum)
 
+        networkType = arcpy.Parameter(
+            displayName="Pre/Post Network Type",
+            name="networkType",
+            datatype="GPString",
+            parameterType="Required",
+            direction="Input",
+            multiValue = True)
+        networkType.filter.list = list(self.settings_info["net_type_name_matching"].keys())
+        # networkType.value = "prenetwork"
+        params.append(networkType)
+        
+        p_run_name = arcpy.Parameter(
+            displayName="Run Name",
+            name="run_name",
+            datatype="GPString",
+            parameterType="Required",
+            direction="Input",
+        )
+        p_run_name.value = "Cumulative " + datetime.now().strftime("%y%m%d%H%M")
+        params.append(p_run_name)
         return params
 
     def isLicensed(self):
@@ -3906,7 +4213,7 @@ class accessibility_measures_cumulative:
         p_scenario = pmap.get("scenarios")
         p_categories = pmap.get("categories")
         p_modes = pmap.get("modes")
-
+        p_fields = pmap.get("weight_fields")
         # 1) Populate scenarios when project folder changed
         if p_out and p_out.altered and not p_out.hasBeenValidated:
             proj_name = p_out.valueAsText
@@ -3936,7 +4243,7 @@ class accessibility_measures_cumulative:
             projName = outputPath.name.replace("_project", "")
             fgdb = outputPath / f"{projName}_data.gdb"
             scenario_table = fgdb / self.schema_info["fc_scenario_table"]
-            
+            scenario_origins = outputPath / selected_scenario / f"{selected_scenario}.gdb" / self.schema_info["fc_name_origin_nodes"]
             if arcpy.Exists(str(scenario_table)):
                 modes_field = "modes"
                 cats_field = self.schema_info["field_name_selected_poi_categories"]
@@ -3965,7 +4272,9 @@ class accessibility_measures_cumulative:
 
     def execute(self, parameters, messages):
         import metrics_accessibility
+        reload(metrics_accessibility)
         from static_tools import helper_functions
+        import json
         sys.settrace(raiseIfCancelled)
         try:
             proj_name = parameters[0].valueAsText
@@ -3978,14 +4287,28 @@ class accessibility_measures_cumulative:
             same_version = helper_functions.tool_project_version_check(fgdb, TOOLBOX_VERSION)
             poi_type_list = parameters[2].values
             scenario_modes_labels = parameters[3].values
-    
+            networktypes = parameters[5].valueAsText.split(";")
+            networktypes = [self.settings_info["net_type_name_matching"].get(lbl.replace("'",""),None) for lbl in networktypes]
+            arcpy.AddMessage(networktypes)
             scenario_modes = [self.settings_info["mode_name_matching"].get(lbl,None) for lbl in scenario_modes_labels]
             scenario_modes = [m for m in scenario_modes if m is not None]
             thresholds_dict = parameters[4].values
             if same_version is False:
                 arcpy.AddWarning("The project database was not created under the same version of the current tool. This may cause unexpected errors. Consider upgrading the project or recreating it.")
-            m = metrics_accessibility.metric(outputPath, scenario_name, poi_type_list, scenario_modes)
+            m = metrics_accessibility.metric(outputPath, scenario_name, networktypes, poi_type_list, scenario_modes)
             m.calculate_metrics(metric_type=metrics_accessibility.metric.CUMULATIVE_METRIC, metric_args={"thresholds": thresholds_dict})
+            run_name = parameters[6].value
+
+            metric_settings ={"run_name":run_name, 
+                              "thresholds": thresholds_dict, 
+                              "type":"Cumulative", 
+                              "networks":networktypes,
+                              "files":m.run_files,
+                              "weight_fields":list(set(m.weight_field_name_candidates))}
+
+            if m.run_folder.exists():
+                with open(m.run_folder/"run.info", "w") as file:
+                    json.dump(metric_settings, file, indent=4)
             sys.settrace(None)
         except Exception as e:
             arcpy.AddError(str(e))
@@ -4042,7 +4365,7 @@ class accessibility_measures_dual:
 
 
     def getParameterInfo(self):
-               
+        from datetime import datetime
         params = []
 
         # Project folder
@@ -4064,8 +4387,6 @@ class accessibility_measures_dual:
             direction="Input")
         p_scenario.filter.list = []
         params.append(p_scenario)
-
-
 
         # p_categories = arcpy.Parameter(
         #     displayName="POI Categories",
@@ -4110,7 +4431,27 @@ class accessibility_measures_dual:
 
         params.append(p_thresholds_dual)
 
+        networkType = arcpy.Parameter(
+            displayName="Pre/Post Network Type",
+            name="networkType",
+            datatype="GPString",
+            parameterType="Required",
+            direction="Input",
+            multiValue = True)
+        networkType.filter.list = list(self.settings_info["net_type_name_matching"].keys())
+        # networkType.value = "prenetwork"
+        params.append(networkType)
 
+
+        p_run_name = arcpy.Parameter(
+            displayName="Run Name",
+            name="run_name",
+            datatype="GPString",
+            parameterType="Required",
+            direction="Input",
+        )
+        p_run_name.value = "Dual " + datetime.now().strftime("%y%m%d%H%M")
+        params.append(p_run_name)
         return params
 
     def isLicensed(self):
@@ -4122,7 +4463,7 @@ class accessibility_measures_dual:
         p_scenario = pmap.get("scenarios")
         p_modes = pmap.get("modes_dual")
         p_thresholds_dual = pmap.get("thresholds_dual")
-
+        p_fields = pmap.get("weight_fields")
         # 1) Populate scenarios when project folder changed
         if p_out and p_out.altered and not p_out.hasBeenValidated:
             proj_name = p_out.valueAsText
@@ -4153,7 +4494,7 @@ class accessibility_measures_dual:
             projName = outputPath.name.replace("_project", "")
             fgdb = outputPath / f"{projName}_data.gdb"
             scenario_table = fgdb / self.schema_info["fc_scenario_table"]
-            
+            scenario_origins = outputPath / selected_scenario / f"{selected_scenario}.gdb" / self.schema_info["fc_name_origin_nodes"]
             if arcpy.Exists(str(scenario_table)):
                 modes_field = "modes" 
                 cats_field = self.schema_info["field_name_selected_poi_categories"]
@@ -4177,7 +4518,7 @@ class accessibility_measures_dual:
                     # Supply the valid categories to the dropdown list
                     p_thresholds_dual.filters[0].list = cats_list
                     # Note: We intentionally DO NOT set p_thresholds_dual.values here so the grid stays blank!
-        
+
         return
 
     def updateMessages(self, parameters):
@@ -4199,7 +4540,7 @@ class accessibility_measures_dual:
     def execute(self, parameters, messages):
         import metrics_accessibility
         from static_tools import helper_functions
-        
+        import json
         try:
             proj_name = parameters[0].valueAsText
             outputPath = Path(self.projects[proj_name]["path"])
@@ -4208,6 +4549,10 @@ class accessibility_measures_dual:
             fgdb = outputPath / f"{projName}_data.gdb"
             scenario_table = fgdb / self.schema_info["fc_scenario_table"]
             modes_field = "modes"
+
+            networktypes = parameters[4].valueAsText.split(";")
+            networktypes = [self.settings_info["net_type_name_matching"].get(lbl.replace("'",""),None) for lbl in networktypes]
+
             same_version = helper_functions.tool_project_version_check(fgdb, TOOLBOX_VERSION)
             if same_version is False:
                 arcpy.AddWarning("The project database was not created under the same version of the current tool. This may cause unexpected errors. Consider upgrading the project or recreating it.")
@@ -4217,10 +4562,30 @@ class accessibility_measures_dual:
             scenario_modes = [self.settings_info["mode_name_matching"].get(lbl, lbl) for lbl in scenario_modes_labels]
             thresholds_dict = {row[0]: row[1] for row in parameters[3].values}
             poi_type_list = list(thresholds_dict.keys())
-            m = metrics_accessibility.metric(outputPath, scenario_name, poi_type_list, scenario_modes)
+            m = metrics_accessibility.metric(outputPath, scenario_name, networktypes, poi_type_list, scenario_modes)
             metric_args = {poi_type: thresholds_dict[poi_type] for poi_type in poi_type_list if poi_type in thresholds_dict}
             m.calculate_metrics(metric_type=metrics_accessibility.metric.DUAL_METRIC, metric_args=metric_args)
+            run_name = parameters[5].value
+
+            weight_fields = {}
+            # if p_weights:
+            #     for field_name, new_name in weight_fields:
+            #         if new_name is None:
+            #             new_name = field_name
+            #         weight_fields[field_name] = new_name
+            # else:
+            #     weight_fields[self.schema_info["field_name_population"]] = "Population"
             
+            metric_settings = {"run_name":run_name,
+                               "thresholds": thresholds_dict,
+                               "type":"Dual",
+                               "networks":networktypes,
+                               "files":m.run_files,
+                               "weight_fields":list(set(m.weight_field_name_candidates))}
+            if m.run_folder.exists():
+                with open(m.run_folder/"run.info", "w") as file:
+                    json.dump(metric_settings, file, indent=4)
+
         except Exception as e:
             arcpy.AddError(str(e))
             arcpy.AddError(traceback.format_exc())
@@ -4263,8 +4628,11 @@ class report:
         self.label = "3F. Generate Reports and Visuals for Generated Metrics"
         self.description = ""
         self.category = "3 - Analysis/Accessibility Measures"
+        self.settings_info = load_json_settings()
         self.schema_info = load_schema()
         self.projects = maintenance.package_project.get_project_data(PROJECT_FILE)
+        self.report_types = ["Single Network Condition Report", "Compare Networks Report"]
+        self.mode_to_clean = {v:k for k,v in self.settings_info['mode_name_matching'].items()}
 
     def getParameterInfo(self):
         """Define the tool parameters."""
@@ -4309,15 +4677,40 @@ class report:
         files.filter.list = []
         params.append(files)
 
-        weight = arcpy.Parameter(
-            displayName="Field to use for report weighting",
-            name="weight",
+        # weight = arcpy.Parameter(
+        #     displayName="Field to use for report weighting",
+        #     name="weight",
+        #     datatype="GPString",
+        #     direction="Input",
+        #     multiValue=False)
+        # weight.filter.list = []
+        # params.append(weight)
+        weight_fields = arcpy.Parameter(
+            displayName="Weight Field",
+            name="weight_field",
+            datatype="GPValueTable",
+            parameterType="Required",
+            direction="Input",
+            multiValue=False
+        )
+        weight_fields.columns = [
+                    ["GPString", "Field to Include"],
+                    ["GPString", "Label for Field"],
+                ]
+        weight_fields.controlCLSID = "{1A1CA7EC-A47A-4187-A15C-6EDBA4FE0CF7}"
+        params.append(weight_fields)
+
+
+        report_type = arcpy.Parameter(
+            displayName="Type of report",
+            name = "report_type",
             datatype="GPString",
             direction="Input",
-            multiValue=False)
-        weight.filter.list = []
-        params.append(weight)
-        
+            parameterType="Required")
+        report_type.filter.type = "ValueList"
+        report_type.filter.list = self.report_types
+        params.append(report_type)
+
         maps = arcpy.Parameter(
             displayName = "Generate maps in report?",
             name = "maps",
@@ -4337,7 +4730,9 @@ class report:
             parameterType="Optional")
         mapsKeep.value = True
         mapsKeep.enabled = True
-        params.append(mapsKeep)   
+        params.append(mapsKeep)
+
+
 
         return params
     
@@ -4347,12 +4742,13 @@ class report:
     def updateParameters(self, parameters):
 
         import pickle 
-
+        import json
         p_out = parameters[0]
         p_scenario = parameters[1]
         p_metrics = parameters[2]
         p_files = parameters[3]
         p_weight = parameters[4]
+        p_report_type = parameters[5]
 
         if parameters[0].altered and not parameters[0].hasBeenValidated:
             proj_name = parameters[0].valueAsText
@@ -4378,58 +4774,83 @@ class report:
             scenario_name = (p_scenario.valueAsText or str(p_scenario.value)).strip()
             scenario_folder = outputPath / scenario_name
             candidates = []
+            runs = {}
+            
             if scenario_folder.exists() and scenario_folder.is_dir():
                 for p in scenario_folder.iterdir():
                     if p.is_dir():
-                        name = p.name
-                        if name.startswith(f"{scenario_name}_dual_") or name.startswith(f"{scenario_name}_cumu_"):
-                            candidates.append(str(p.name))
-            candidates.sort()
+                        info_file = p / "run.info"
+                        if info_file.exists():
+                            with open(info_file, "r") as file:
+                                data = json.load(file)
+                            candidates.append(str(data["run_name"]))
+                            runs[data["run_name"]] = data
+            #candidates.sort()
             if p_metrics:
                 p_metrics.filter.list = candidates
-        
+                
+                #p_metrics.value = candidates[0]
             if p_metrics:
                 selected_metric = p_metrics.valueAsText or str(p_metrics.value) or ""
-                if selected_metric:
+                if selected_metric in runs:
+                    run = runs[selected_metric]
                     outputPath = Path(self.projects[proj_name]["path"])
                     scenario_name = (p_scenario.valueAsText or str(p_scenario.value)).strip()
                     scenario_folder = outputPath / scenario_name / selected_metric
                     files = []
-                    for p in scenario_folder.glob("*.metrics"):
-                        files.append(str(p.name))
-                    files.sort()
+                    for i, file in enumerate(run["files"]):
+                        clean_mode = self.mode_to_clean.get(file['mode'],"Unkown Mode")
+                        files.append(f"{i+1} - {clean_mode} ({file['type']})".title())
+                    #files.sort()
                     p_files.filter.list = files
 
-        if p_files and p_files.valueAsText and p_out and p_out.valueAsText and p_metrics and p_metrics.valueAsText and p_scenario and (p_scenario.valueAsText or p_scenario.value):
-            proj_name = parameters[0].valueAsText
-            outputPath = Path(self.projects[proj_name]["path"])
-            scenario_name = (p_scenario.valueAsText or str(p_scenario.value)).strip()
-            scenario_folder = outputPath / scenario_name
-            selected_metric = p_metrics.valueAsText or str(p_metrics.value) or ""
+                    p_weight.filters[0].type = "ValueList"
+                    p_weight.filters[0].list = run["weight_fields"]
 
-            if p_files.values and len(p_files.values) > 0:
-                selected_file = str(p_files.values[0])
-            else:
-                selected_file_raw = p_files.valueAsText or str(p_files.value) or ""
-                selected_file = selected_file_raw.split(";")[0].strip("'\" ")
-
-            file_path = outputPath / scenario_name / selected_metric / selected_file
-            if file_path.exists() and file_path.is_file():
-                try:
-                    with open(file_path, 'rb') as file:
-                        df = pickle.load(file)
-                    if df.empty:
-                        p_weight.filter.list = []
+                    network_types = run.get("networks")
+                    if network_types is None:
+                        p_report_type.filter.list = []
+                        p_report_type.value = None
+                        p_report_type.setErrorMessage("This metrics run was created by an older version of TrACKIT and does not include network metadata. Re-run Step 3D or Step 3E, then run Step 3F again.")
                     else:
-                        raw_weights = df.select_dtypes(include='number').columns.tolist()
-                        exclude_exact = {"objectid", "shape_length", "shape_area", "orig_fid", "travel_time_sec", "nth_destination"}
-                        weights = [
-                            w for w in raw_weights 
-                            if w.lower() not in exclude_exact and not w.lower().startswith("within_")
-                            ]
-                        p_weight.filter.list = weights
-                except Exception:
-                    p_weight.filter.list=[]
+                        p_report_type.clearMessage()
+                        report_types = ["Single Network Condition Report"]
+                        if len(network_types) > 1:
+                            report_types.append("Compare Networks Report")
+                        p_report_type.filter.list = report_types
+                        if p_report_type.valueAsText not in report_types:
+                            p_report_type.value = report_types[0]
+
+        # if p_files and p_files.valueAsText and p_out and p_out.valueAsText and p_metrics and p_metrics.valueAsText and p_scenario and (p_scenario.valueAsText or p_scenario.value):
+        #     proj_name = parameters[0].valueAsText
+        #     outputPath = Path(self.projects[proj_name]["path"])
+        #     scenario_name = (p_scenario.valueAsText or str(p_scenario.value)).strip()
+        #     scenario_folder = outputPath / scenario_name
+        #     selected_metric = p_metrics.valueAsText or str(p_metrics.value) or ""
+
+        #     if p_files.values and len(p_files.values) > 0:
+        #         selected_file = str(p_files.values[0])
+        #     else:
+        #         selected_file_raw = p_files.valueAsText or str(p_files.value) or ""
+        #         selected_file = selected_file_raw.split(";")[0].strip("'\" ")
+
+        #     file_path = outputPath / scenario_name / selected_metric / selected_file
+        #     if file_path.exists() and file_path.is_file():
+        #         try:
+        #             with open(file_path, 'rb') as file:
+        #                 df = pickle.load(file)
+        #             if df.empty:
+        #                 p_weight.filter.list = []
+        #             else:
+        #                 raw_weights = df.select_dtypes(include='number').columns.tolist()
+        #                 exclude_exact = {"objectid", "shape_length", "shape_area", "orig_fid", "travel_time_sec", "nth_destination"}
+        #                 weights = [
+        #                     w for w in raw_weights 
+        #                     if w.lower() not in exclude_exact and not w.lower().startswith("within_")
+        #                     ]
+        #                 p_weight.filter.list = weights
+        #         except Exception:
+        #             p_weight.filter.list=[]
         return
 
     def updateMessages(self, parameters):
@@ -4467,45 +4888,148 @@ class report:
         return
 
     def execute(self, parameters, messages):
-        import metrics_report
+        #import metrics_report
         import metrics_accessibility
-        reload(metrics_report)
+        
+        import report
+        reload(report)
+
+        import json
 
         sys.settrace(raiseIfCancelled)
         try:
             proj_name = parameters[0].valueAsText
             outputPath = Path(self.projects[proj_name]["path"])
             scenario_name = parameters[1].valueAsText
-            metrics_folder = parameters[2].valueAsText
-            metrics = list(parameters[3].values) if parameters[3].values is not None else []
-            weight_field = parameters[4].valueAsText
-            generate_maps = parameters[5].value
-            keep_maps = parameters[6].value
+            scenario_folder = outputPath / scenario_name
+            metric_run_name = parameters[2].valueAsText
+            metric_file_selected = list(parameters[3].values) if parameters[3].values is not None else []
+            fields = parameters[4].value
+            report_type = parameters[5].value
+            generate_maps = parameters[6].value
+            keep_maps = parameters[7].value
+            if fields:
+                weight_field = fields[0][0]
+                if fields[0][1] is not None or fields[0][1] != "":
+                    weight_field_label = fields[0][1]
+                else:
+                    weight_field_label = weight_field
+            else:
+                weight_field = self.schema_info["field_name_population"]
+                weight_field_label = self.schema_info["field_name_population"]
             
-            metric_paths = [str(m) for m in metrics]
-            arcpy.AddMessage(f"{metric_paths}")
+            metric_run = None
+            network_types = []
+            for p in scenario_folder.iterdir():
+                if p.is_dir():
+                    info_file = p / "run.info"
+                    if info_file.exists():
+                        with open(info_file, "r") as file:
+                            data = json.load(file)
+                        if metric_run_name == data["run_name"]:
+                            metric_run = data
+                            metrics_folder = p.name
+                            network_types = data.get("networks")
+                            break
 
-            if "cumu" in metrics_folder.lower():
+
+            if metric_run is None:
+                arcpy.AddError("Metric not found for some reason")
+                return
+
+
+            file_index = [int(x.split(" ")[0].strip())-1 for x in metric_file_selected]
+            metric_paths = [Path(metric_run["files"][i]["path"]).name for i in file_index]
+
+            if metric_run["type"] == "Cumulative":
                 metrics_type = metrics_accessibility.metric.CUMULATIVE_METRIC
             else:
                 metrics_type = metrics_accessibility.metric.DUAL_METRIC
 
-        
+            if network_types is None:
+                arcpy.AddError("This metrics run was created by an older version of TrACKIT and does not include network metadata. Re-run Step 3D or Step 3E, then run Step 3F again.")
+                return
 
-            m = metrics_report.generate_report(projectFolder = outputPath, 
-                                                scenarioName = scenario_name, 
-                                                metricsFolder = metrics_folder, 
-                                                metrics = metric_paths, 
-                                                metrics_type = metrics_type,
-                                                metrics_weight = weight_field)
-            if generate_maps is False:
-                m.REPORT_CREATE_POP_MAP = False
-                m.REPORT_CREATE_ACCESS_MAPS = False
+            if (len(network_types) <=1) and (report_type == "Compare Networks Report"):
+                arcpy.AddError(f"The {report_type} requires both the original network and the scenario network to be included in the metrics run.")
+                return
 
-            if keep_maps is False:
-                m.REMOVE_MAP_OBJECTS = True
-                
-            m.create_report()
+            # m = metrics_report.generate_report(projectFolder = outputPath, 
+            #                                     scenarioName = scenario_name, 
+            #                                     metricsFolder = metrics_folder, 
+            #                                     metrics = metric_paths, 
+            #                                     metrics_type = metrics_type,
+            #                                     metrics_weight = weight_field)
+            
+            #     m.REPORT_CREATE_ACCESS_MAPS = False
+            report_obj = None
+            if report_type == "Single Network Condition Report":
+                for network in network_types:
+                    arcpy.AddMessage(f"Creating Single Network Condition Report for {network}")
+                    if metrics_type == report.BaseReport.METRIC_DUAL:
+                        report_obj = report.SingleNetworkReportDual(
+                                    projectFolder = outputPath,
+                                    scenarioName = scenario_name,
+                                    metricsFolder = metrics_folder,
+                                    metrics = metric_paths,
+                                    metrics_type = metrics_type,
+                                    metrics_weight = weight_field,
+                                    metrics_weight_label = weight_field_label,
+                                    metrics_run_name = metric_run_name,
+                                    network_type = [network]
+                        )
+                    else:
+                        report_obj = report.SingleNetworkReportCumulative(
+                                    projectFolder = outputPath,
+                                    scenarioName = scenario_name,
+                                    metricsFolder = metrics_folder,
+                                    metrics = metric_paths,
+                                    metrics_type = metrics_type,
+                                    metrics_weight = weight_field,
+                                    metrics_weight_label = weight_field_label,
+                                    metrics_run_name = metric_run_name,
+                                    network_type = [network]
+                        )
+
+                    if keep_maps is False:
+                        report_obj.REMOVE_MAP_OBJECTS = True
+                    if generate_maps is False:
+                        report_obj.REPORT_CREATE_MAPS = False
+                    report_obj.create_report()
+            elif report_type == "Compare Networks Report":
+
+                if metrics_type == report.BaseReport.METRIC_DUAL:
+                    report_obj = report.ChangeDualReport(
+                            projectFolder = outputPath,
+                            scenarioName = scenario_name,
+                            metricsFolder = metrics_folder,
+                            metrics = metric_paths,
+                            metrics_type = metrics_type,
+                            metrics_weight = weight_field,
+                            metrics_weight_label = weight_field_label,
+                            metrics_run_name = metric_run_name,
+                            network_type = None
+                    )       
+                       
+                else:
+                    report_obj = report.ChangeCumulativeReport(
+                                projectFolder = outputPath,
+                                scenarioName = scenario_name,
+                                metricsFolder = metrics_folder,
+                                metrics = metric_paths,
+                                metrics_type = metrics_type,
+                                metrics_weight = weight_field,
+                                metrics_weight_label = weight_field_label,
+                                metrics_run_name = metric_run_name,
+                                network_type = None
+                    )
+
+                if generate_maps is False:
+                    report_obj.REPORT_CREATE_MAPS = False
+                if keep_maps is False:
+                    report_obj.REMOVE_MAP_OBJECTS = True
+                report_obj.create_report()
+            # m.create_report()
             sys.settrace(None)
         except Exception as e:
             arcpy.AddError(str(e))
@@ -4775,7 +5299,7 @@ class manage_project:
         outputPath = None
         projName = None
         fgdb = None
-        if proj_name is not None or proj_name != "":
+        if proj_name is not None and proj_name != "":
             try:
                 outputPath = Path(self.projects[proj_name]["path"])
                 projName = outputPath.name.replace("_project", "")
@@ -4828,12 +5352,14 @@ class manage_project:
             scenario_name = parameters[3].valueAsText
             maintenance.package_project.rename_scenario_from_disk(outputPath, scenario_name, scenario_table, self.schema_info["field_name_scenario_name"], self.schema_info["field_name_scenario_gdb"], parameters[5].valueAsText)
         elif parameters[0].valueAsText == "Export Project as Zip Archive":
-            arcpy.AddMessage("Closing all maps to avoid lock files.")
-            aprx = arcpy.mp.ArcGISProject("CURRENT")
-            # Close all open map views
-            aprx.closeViews("MAPS")
-            aprx.closeViews("LAYOUTS")
-            maintenance.package_project.create_zip_of_project(outputPath, outputPath.parent)
+                proj_name = parameters[1].valueAsText
+                outputPath, projName, fgdb = self.get_proj_info(proj_name)
+                arcpy.AddMessage("Closing all maps to avoid lock files.")
+                aprx = arcpy.mp.ArcGISProject("CURRENT")
+                # Close all open map views
+                aprx.closeViews("MAPS")
+                aprx.closeViews("LAYOUTS")
+                maintenance.package_project.create_zip_of_project(outputPath, outputPath.parent)
         elif parameters[0].valueAsText == "Import Folder as Project":
             outputPath = Path(parameters[7].valueAsText)
             projName = outputPath.name.replace("_project", "")
@@ -4937,7 +5463,7 @@ class path_checker:
             parameterType="Required",
             direction="Input",
             multiValue = True)
-        networkType.filter.list = ["prenetwork", "postnetwork"]
+        networkType.filter.list = [self.schema_info["field_name_prenetwork"], self.schema_info["field_name_postnetwork"]]
         networkType.value = "prenetwork"
         params.append(networkType)
 

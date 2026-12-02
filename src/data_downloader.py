@@ -8,10 +8,13 @@ import arcpy
 import json
 import yaml
 import time
+import lxml.etree as ET
 from messenger import custTypes
 from messenger import custMessenger
 from managers import settingsManager
 from static_tools import random_id
+
+
 class downloader(settingsManager):
     def __init__(self, projectFolder:Path, messages:custMessenger = None):
         """
@@ -80,14 +83,12 @@ class osm_overpass_ways(downloader):
             [out:xml][timeout:300];
             (
             node({0},{1},{2},{3});
-            way["highway"~".*"]["highway"!="service"]["highway"!="construction"]["highway"!="proposed"]({0},{1},{2},{3});
+            way["highway"~".*"]["highway"!="construction"]["highway"!="proposed"]({0},{1},{2},{3});
             );
             (._;>;);
             out body;
             """
         
-
-
         session = requests.Session()
         ctimeout = self.timeout
         failedAfterThree = True
@@ -388,6 +389,206 @@ class osm_overpass_water(downloader):
             return None
         
         return self.project_folder / f"{dataName}_water.osm"
+
+
+class osm_local_xml(downloader):
+
+    def __init__(self, projectFolder:Path, messages:custMessenger):
+        """
+            Convert a user-provided OSM XML file into the project OSM XML files.
+        """
+        super().__init__(projectFolder, messages)
+
+    def convert_data_bbox(self, osm_path:Path,
+                          minlat:float,
+                          minlong:float,
+                          maxlat:float,
+                          maxlong:float,
+                          dataName:str,
+                          factoryCode=None)->tuple:
+        """
+            Split a local OSM XML file into the ways, POI, and water XML files
+            expected by the existing TrACKIT processors.
+        """
+        osm_path = Path(osm_path)
+        if not osm_path.exists():
+            raise FileNotFoundError(f"Local OSM XML file not found: {osm_path}")
+
+        ways_path = self.project_folder / f"{dataName}_ways.osm"
+        poi_path = self.project_folder / f"{dataName}_poi.osm"
+        water_path = self.project_folder / f"{dataName}_water.osm"
+
+        # Pass 1: read source bounds and identify nodes inside the requested project extent.
+        self.messages.send_message("Reading local OSM XML bounds and nodes.")
+        declared_bounds = None
+        actual_bounds = None
+        in_bbox_nodes = set()
+        selected_poi_nodes = set()
+        poi_values = set(self.settings_info["poi_values_as_string"].split("|"))
+
+        for ev, element in ET.iterparse(str(osm_path), events=("end",), tag=("bounds", "node")):
+            if element.tag == "bounds":
+                declared_bounds = (
+                    float(element.attrib["minlat"]),
+                    float(element.attrib["minlon"]),
+                    float(element.attrib["maxlat"]),
+                    float(element.attrib["maxlon"])
+                )
+            elif element.tag == "node":
+                lat = float(element.attrib["lat"])
+                lon = float(element.attrib["lon"])
+                if actual_bounds is None:
+                    actual_bounds = [lat, lon, lat, lon]
+                else:
+                    actual_bounds[0] = min(actual_bounds[0], lat)
+                    actual_bounds[1] = min(actual_bounds[1], lon)
+                    actual_bounds[2] = max(actual_bounds[2], lat)
+                    actual_bounds[3] = max(actual_bounds[3], lon)
+                if minlat <= lat <= maxlat and minlong <= lon <= maxlong:
+                    node_id = element.attrib["id"]
+                    in_bbox_nodes.add(node_id)
+                    tags = {x.attrib["k"]: x.attrib["v"] for x in element.findall("tag")}
+                    if "highway" not in tags and any(v in poi_values for v in tags.values()):
+                        selected_poi_nodes.add(node_id)
+            element.clear()
+            while element.getprevious() is not None:
+                del element.getparent()[0]
+
+        # Require the requested Step 1A extent to fit inside the local source file.
+        osm_bounds = declared_bounds if declared_bounds is not None else actual_bounds
+        if osm_bounds is None:
+            raise ValueError("The local OSM XML file does not contain any nodes.")
+
+        osm_minlat, osm_minlong, osm_maxlat, osm_maxlong = osm_bounds
+        if minlat < osm_minlat or minlong < osm_minlong or maxlat > osm_maxlat or maxlong > osm_maxlong:
+            raise ValueError(
+                "The requested project extent is not fully contained within the selected OSM XML file. "
+                "Choose a smaller radius, adjust the center point, or provide a larger OSM XML extract."
+            )
+
+        # Pass 2: select matching ways/relations and gather their referenced nodes.
+        self.messages.send_message("Selecting local OSM ways, POIs, and water features.")
+        all_way_nodes = {}
+        all_way_in_bbox = {}
+        ways_selected = set()
+        poi_ways_selected = set()
+        water_ways_selected = set()
+        poi_relations_selected = set()
+        water_relations_selected = set()
+        ways_nodes = set(in_bbox_nodes)
+        poi_nodes = set(selected_poi_nodes)
+        water_nodes = set()
+
+        for ev, element in ET.iterparse(str(osm_path), events=("end",), tag=("way", "relation")):
+            tags = {x.attrib["k"]: x.attrib["v"] for x in element.findall("tag")}
+            if element.tag == "way":
+                way_id = element.attrib["id"]
+                node_refs = [x.attrib["ref"] for x in element.findall("nd")]
+                intersects_bbox = any(node_ref in in_bbox_nodes for node_ref in node_refs)
+                all_way_nodes[way_id] = node_refs
+                all_way_in_bbox[way_id] = intersects_bbox
+                is_poi = "highway" not in tags and any(v in poi_values for v in tags.values())
+                is_water = (
+                    tags.get("natural") in ["water", "bay"]
+                    or tags.get("water") in ["lake", "pond", "reservoir", "river"]
+                    or tags.get("waterway") == "riverbank"
+                )
+
+                if intersects_bbox:
+                    # Ways output mirrors the Overpass highway query, excluding proposed/construction.
+                    highway = tags.get("highway")
+                    if highway and highway not in ["construction", "proposed"]:
+                        ways_selected.add(way_id)
+                        ways_nodes.update(node_refs)
+                    # POI output mirrors the Overpass POI query: configured tag values, excluding highways.
+                    if is_poi:
+                        poi_ways_selected.add(way_id)
+                        poi_nodes.update(node_refs)
+                    # Water output mirrors the Overpass water query.
+                    if is_water:
+                        water_ways_selected.add(way_id)
+                        water_nodes.update(node_refs)
+
+            elif element.tag == "relation":
+                relation_id = element.attrib["id"]
+                member_ways = [x.attrib["ref"] for x in element.findall("member") if x.attrib.get("type") == "way"]
+                member_nodes = [x.attrib["ref"] for x in element.findall("member") if x.attrib.get("type") == "node"]
+                intersects_bbox = (
+                    any(all_way_in_bbox.get(way_id, False) for way_id in member_ways)
+                    or any(node_id in in_bbox_nodes for node_id in member_nodes)
+                )
+                is_poi = "highway" not in tags and any(v in poi_values for v in tags.values())
+                is_water = (
+                    tags.get("natural") in ["water", "bay"]
+                    or tags.get("water") in ["lake", "pond", "reservoir", "river"]
+                    or tags.get("waterway") == "riverbank"
+                )
+
+                if intersects_bbox and is_poi:
+                    # Keep relation members so downstream POI parsing sees a complete local extract.
+                    poi_relations_selected.add(relation_id)
+                    poi_nodes.update(member_nodes)
+                    for way_id in member_ways:
+                        poi_ways_selected.add(way_id)
+                        poi_nodes.update(all_way_nodes.get(way_id, []))
+
+                if intersects_bbox and is_water:
+                    # Keep relation members so downstream water parsing can rebuild polygons.
+                    water_relations_selected.add(relation_id)
+                    water_nodes.update(member_nodes)
+                    for way_id in member_ways:
+                        water_ways_selected.add(way_id)
+                        water_nodes.update(all_way_nodes.get(way_id, []))
+
+            element.clear()
+            while element.getprevious() is not None:
+                del element.getparent()[0]
+
+        # Pass 3: write valid OSM XML files in the node-before-way order expected downstream.
+        self.messages.send_message("Writing project OSM XML files.")
+        with open(ways_path, "w", encoding="utf-8") as ways_file, \
+                open(poi_path, "w", encoding="utf-8") as poi_file, \
+                open(water_path, "w", encoding="utf-8") as water_file:
+            ways_file.write('<?xml version="1.0" encoding="UTF-8"?>\n')
+            ways_file.write('<osm version="0.6" generator="TrACKIT local OSM XML splitter">\n')
+            poi_file.write('<?xml version="1.0" encoding="UTF-8"?>\n')
+            poi_file.write('<osm version="0.6" generator="TrACKIT local OSM XML splitter">\n')
+            water_file.write('<?xml version="1.0" encoding="UTF-8"?>\n')
+            water_file.write('<osm version="0.6" generator="TrACKIT local OSM XML splitter">\n')
+
+            for ev, element in ET.iterparse(str(osm_path), events=("end",), tag=("node", "way", "relation")):
+                element_id = element.attrib["id"]
+                xml = ET.tostring(element, encoding="unicode")
+
+                if element.tag == "node":
+                    if element_id in ways_nodes:
+                        ways_file.write(xml + "\n")
+                    if element_id in poi_nodes:
+                        poi_file.write(xml + "\n")
+                    if element_id in water_nodes:
+                        water_file.write(xml + "\n")
+                elif element.tag == "way":
+                    if element_id in ways_selected:
+                        ways_file.write(xml + "\n")
+                    if element_id in poi_ways_selected:
+                        poi_file.write(xml + "\n")
+                    if element_id in water_ways_selected:
+                        water_file.write(xml + "\n")
+                elif element.tag == "relation":
+                    if element_id in poi_relations_selected:
+                        poi_file.write(xml + "\n")
+                    if element_id in water_relations_selected:
+                        water_file.write(xml + "\n")
+
+                element.clear()
+                while element.getprevious() is not None:
+                    del element.getparent()[0]
+
+            ways_file.write("</osm>\n")
+            poi_file.write("</osm>\n")
+            water_file.write("</osm>\n")
+
+        return ways_path, poi_path, water_path
 
     
 class census_blocks(downloader):

@@ -129,7 +129,7 @@ Category Names:
   - &cat_health   Healthcare other
   - &cat_k12      Education K12 schools
   - &cat_hed      Education higher ed
-  - &cat_child    Education childcare and preshool
+  - &cat_child    Education childcare and preschool
   
 Category Field Names:
   *cat_cultural: cultural_facilities

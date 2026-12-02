@@ -48,6 +48,8 @@ fc_name_scenario_nodes: &fc_name_scenario_nodes
     scenario_network_nodes
 fc_name_scenario_ways: &fc_name_scenario_ways
     scenario_network_ways
+fc_name_baseline_reference_ways: 
+    scenario_network_ways_baseline_reference
 fc_name_scenario_pois_nodes: &fc_name_scenario_pois_nodes
     scenario_pois_nodes
 field_name_scenario_name: &field_name_scenario_name
@@ -479,6 +481,26 @@ integrate_nodes_fc:
   field_type: TEXT
 
 integrate_ways_nodes_fc:
+- add_index: true
+  featureClass: null
+  field_alias: From ID
+  field_length: 100
+  field_name: *field_name_from_id
+  field_type: TEXT
+- add_index: true
+  featureClass: null
+  field_alias: To ID
+  field_length: 100
+  field_name: *field_name_to_id
+  field_type: TEXT
+- featureClass: null
+  field_alias: Exists in Original Network
+  field_name: *field_name_prenetwork
+  field_type: LONG
+- featureClass: null
+  field_alias: Exists in Scenario Network
+  field_name: *field_name_postnetwork
+  field_type: LONG
 - featureClass: null
   field_alias: Original Tag Label
   field_length: 200
@@ -488,11 +510,11 @@ integrate_ways_nodes_fc:
   field_alias: Segment is a Motorway Tag
   field_name: *field_name_motorway
   field_type: LONG
-- featureClass: null
-  field_alias: All Original Tags
-  field_length: 900
-  field_name: *field_name_alltags
-  field_type: TEXT
+# - featureClass: null
+#   field_alias: All Original Tags
+#   field_length: 900
+#   field_name: *field_name_alltags
+#   field_type: TEXT
 - featureClass: null
   field_alias: Segment is Oneway
   field_length: 100
@@ -566,26 +588,6 @@ integrate_ways_nodes_fc:
   field_alias: Low-Stress Bike Free Flow Travel On Segment
   field_name: *field_name_fft_p_bike
   field_type: DOUBLE
-- featureClass: null
-  field_alias: Exists in Original Network
-  field_name: *field_name_prenetwork
-  field_type: LONG
-- featureClass: null
-  field_alias: Exists in Scenario Network
-  field_name: *field_name_postnetwork
-  field_type: LONG
-- add_index: true
-  featureClass: null
-  field_alias: From ID
-  field_length: 100
-  field_name: *field_name_from_id
-  field_type: TEXT
-- add_index: true
-  featureClass: null
-  field_alias: To ID
-  field_length: 100
-  field_name: *field_name_to_id
-  field_type: TEXT
 
 scenario_table_fields:
 - featureClass: null
@@ -635,30 +637,9 @@ field_mode_prefix:
 - pedestrian
 - p_bike
 
-fields_to_integrate:
-- *field_name_way_id
-- *field_name_highway
-- *field_name_motorway
-- *field_name_oneway
-- *field_name_vehicle_mode
-- *field_name_truck_mode
-- *field_name_pedestrian_mode
-- *field_name_bicycle_mode
-- *field_name_p_bicycle_mode
-- *field_name_p_pedestrian_mode
-- *field_name_speed_vehicle
-- *field_name_speed_truck
-- *field_name_speed_pedestrian
-- *field_name_speed_bicycle
-- *field_name_speed_p_bike
-- *field_name_prenetwork
-- *field_name_postnetwork
-- *field_name_from_id
-- *field_name_to_id
-
+#Ways fields to remove from the project ways layer for the scenario network
 fields_to_remove:
 - *field_name_count
-- *field_name_alltags
 - *field_name_cfcc
 - *field_name_sidewalk
 - *field_name_bikelane

@@ -1,6 +1,6 @@
-# Step 2: Create Project Scenarios and Edit Network
+# Step 2: Create or Copy Project Scenarios and Edit Network
 
-The next step when using TrACKIT is to develop a specific project scenario on which you will conduct an access analysis. A scenario consists of a subset of the original travel network dataset, centered around a specific area where you are interested in understanding the effect of a specific set of infrastructure changes. This could be a particular neighborhood or district proximate to a proposed infrastructure project.
+The next step when using TrACKIT is to develop a specific project scenario on which you will conduct an access analysis. A scenario consists of a subset of the original travel network dataset, centered around a specific area where you are interested in understanding existing access conditions or the effect of a specific set of infrastructure changes. This could be a particular neighborhood or an area proximate to a proposed infrastructure project.
 
 The scenario creation tool will copy over a subset of the full travel network dataset downloaded in Step 1. When creating a scenario, you may adjust the travel network radius to something less than or equal to the original radius used to generate the project dataset. Choosing a smaller radius can be useful if your scenario focuses on a smaller region or more localized travel modes (such as bicycle or pedestrian) that are likely to result in a smaller travel radius than the full extent of the project. The smaller the scenario radius, the less computation time is required to generate each subsequent step in the toolbox. It is important, however, to make sure that your scenario’s radius is large enough to cover the largest distance a resident could reasonably travel outwards from the “origins” on the fastest travel mode within the largest travel time threshold you are interested in analyzing. See “A Note on Radii” below to better understand the relationship between the various radius concepts used in the toolkit. Note that origins are generated in [Step 2D](step2/#step-2d-identify-origins-and-create-connectors).
 
@@ -10,8 +10,8 @@ Several radius parameter values are entered by the user in TrACKIT, as shown bel
 
 | Step | Parameter | Typical Value | Description |
 | :--- | :--- | :--- | :--- |
-| [1A. Download Base OSM Data](step1/#step-1a-download-base-osm-data) | Download Extent (Miles from Project Center) | 30 miles | The radius for which OSM data are downloaded. All of the other radius values should be smaller than this value. |
-| [2A. Create Project Scenario Dataset](step2/#step-2a-create-project-scenario-dataset) | Scenario Radius (Miles from Scenario Center) | 15 – 20 miles | Size of scenario data. This is a subset of the base project dataset from [1A](step1/#step-1a-download-base-osm-data). |
+| [1A. Download Base OSM Data](step1/#step-1a-download-base-osm-data) | Download Extent (Miles from Project Center) | 30 miles | The radius for which OSM data are downloaded or clipped. All of the other radius values should be smaller than this value. |
+| [2A. Create or Copy Project Scenario Dataset](step2/#step-2a-create-or-copy-project-scenario-dataset) | Scenario Radius (Miles from Scenario Center) | 15 – 20 miles | Size of scenario data. This is a subset of the base project dataset from [1A](step1/#step-1a-download-base-osm-data). |
 | [2D. Identify Origins and Create Connectors](step2/#step-2d-identify-origins-and-create-connectors) | Origin Radius (Miles from Origin Center) for Census Blocks | 0.5 – 1.5 miles | If Census Block origins are selected, this radius distance determines which Census Blocks are used as origins. These are the areas where we are trying to understand the extent of access change that residents may experience as a result of the scenario. |
 | [2E. Match POIs to Network Nodes](step2/#step-2e-match-pois-to-network-nodes) | Search Distance | 300 feet | Buffer distance around each travel network node used to identify nearby POIs. Any POI that falls within this buffer is treated as accessible from that network node. In other words, the buffer represents the furthest off-network distance a POI may be from a network node to still be considered accessible. |
 
@@ -21,14 +21,16 @@ Once you’ve generated a scenario dataset from the original project dataset, yo
 
 Then, you will use the toolkit to connect your origins and POIs to this edited network so that you are ready to run the access impact analysis. This process is organized into the 5 sub-steps outlined in the following sections.
 
-## Step 2A: Create Project Scenario Dataset
+## Step 2A: Create or Copy Project Scenario Dataset
 
-This tool copies over a subset of the full data downloaded in Step 1 into a new scenario folder and geodatabase according to the parameters listed in the table below. This tool will also automatically add some additional detail to the network to ensure that it is ready for analysis, such as adding network links to ensure pedestrians can travel in both directions on one-way streets and accounting for contraflow bike lanes.[^1] Once finished, the tool will automatically create a new map in your ArcGIS project named after your scenario and displaying your scenario data.
+This tool copies over a subset of the full data downloaded or imported in Step 1 into a new scenario folder and geodatabase according to the parameters listed in the table below. This tool will also automatically add some additional detail to the network to ensure that it is ready for analysis, such as adding network links to ensure pedestrians can travel in both directions on one-way streets and accounting for contraflow bike lanes.[^1] Once finished, the tool will automatically create a new map in your ArcGIS project named after your scenario and displaying your scenario data.
 
 | Parameter Name | Description | Example |
 | :--- | :--- | :--- |
 | Existing Project | Name of the project that you created in [Step 1A](step1/#step-1a-download-base-osm-data). This contains the base dataset from which your scenario will be subset. | Test |
-| Prefix | Desired scenario name. This will be used moving forward for this scenario. A new scenario folder and scenario geodatabase will be created using this name. Note that each scenario you generate for a project must have a unique name. Use the ["Remove Scenario Name”](maintenance/#operation-4-remove-scenario-name) or [“Remove Scenario Name and Delete from Disk”](maintenance/#operation-5-remove-scenario-name-and-delete-from-disk) tools to remove existing scenarios. | Scenario1 |
+| Scenario Creation Mode | Select whether you would like to generate an entirely new scenario or copy an existing scenario to use as a basis for additional modifications.  | "New scenario" or "Copy existing scenario" |
+| Existing Scenario to Copy | If you have chosen to "Copy existing scenario", a drop-down menu will display so you can select which existing scenario you would like to copy.  | Scenario1 |
+| Scenario Name | Desired scenario name. This will be used moving forward for this scenario. A new scenario folder and scenario geodatabase will be created using this name. Note that each scenario you generate for a project must have a unique name. Use the ["Remove Scenario Name”](maintenance/#operation-4-remove-scenario-name) or [“Remove Scenario Name and Delete from Disk”](maintenance/#operation-5-remove-scenario-name-and-delete-from-disk) tools to remove existing scenarios. | Scenario1 |
 | Scenario Center Latitude/Longitude | Typically, this scenario center will be the same as or similar to the point entered in [Step 1A](step1/#step-1a-download-base-osm-data). However, a user may wish to define several project scenarios, which may each subset the base project dataset differently. Different scenarios can be used to focus on different neighborhoods or regions within the larger project area. For example, a user might download data for the entire Boston region in [Step 1A](step1/#step-1a-download-base-osm-data) and then wish to subset this data for a scenario centered in Cambridge and another centered in East Boston. | 42.3638/-71.08526 |
 | Scenario Radius (Miles from Scenario Center) | The radius used as a buffer from the scenario center when selecting which region of the full project dataset to copy as a subset into a new geodatabase to be used for the scenario. This radius must be less than or equal to the radius used when generating the project dataset. Select this value considering the maximum travel time for the fastest mode. For instance, to assess vehicle access within 30 minutes, a vehicle at 60 mph would cover approximately 30 miles from the scenario center in that period. | 20 miles |
 | Scenario Modes | Select the modes you would like to focus on as part of this project scenario. The network will be filtered to just these selected modes. All six are selected by default. | Personal Vehicle, Freight Truck, Pedestrian, Bicycle, Low Stress Bicycle, Low Stress Pedestrian |
@@ -46,10 +48,17 @@ Expected geodatabase outputs (visible from within ArcGIS):
 - ProjectName_project\Scenario1\Scenario1.gdb\scenario_coverage_area
 - ProjectName_project\Scenario1\Scenario1.gdb\scenario_network_nodes
 - ProjectName_project\Scenario1\Scenario1.gdb\scenario_network_ways
+- ProjectName_project\Scenario1\Scenario1.gdb\scenario_network_ways_baseline_reference
 - ProjectName_project\Scenario1\Scenario1.gdb\scenario_pois_nodes
 - ProjectName_project\ProjectName_data.gdb\project_scenarios
 
-Make sure to check the “scenario_network_ways” layer before moving on to the next step. The “project_scenarios” table logs all scenarios created for the project and logs their configurations (e.g., origin lat/long, modes, etc.).
+Make sure to check the “scenario_network_ways” layer to see that it covers a sufficient area radius and all necessary modes to allow for a complete access analysis before moving on to the next step. Also note that the “project_scenarios” table in the project geodatabase keeps a record of all scenarios created for the project and their configurations (e.g., origin lat/long, modes, etc.). You can open this table in ArcGIS Pro to verify that your scenario has been added.
+
+!!! info "Pro Tip: Re-Run Steps if 'Copy Existing Scenario' Option is Used"
+    When you choose the option to 'copy existing scenario', TrACKIT copies the entire geodatabase contents of the source scenario directly into the geodatabase of your new scenario. When you make any edits to the new scenario, you _always_ need to re-run _all_ subsequent steps, in order, after any edits are made. For example: If you make additional network edits in Step 2B, you need to re-run steps 2C-2E. If you adjust the origin settings in 2D, you need to re-run step 2E.
+
+!!! warning "IMPORTANT: Do Not Edit the Baseline Network Reference Layer!"
+    Do not edit "scenario_network_ways_baseline_reference" as this is used as reference data to track changes you make to the network. Make edits to the "scenario_network_ways" layer instead. Run Step 2B to display this layer in a map for editing.
 
 ## Step 2B: Make Manual Edits to the Scenario Network
 
@@ -58,7 +67,7 @@ This tool opens a new Map containing the layers you need to manually adjust the 
 | Parameter Name | Description | Example |
 | :--- | :--- | :--- |
 | Existing Project | Name of the project that you created in [Step 1A](step1/#step-1a-download-base-osm-data). | Test |
-| Scenario | Name of the scenario that you created in [Step 2A](step2/#step-2a-create-project-scenario-dataset). | Scenario1 |
+| Scenario | Name of the scenario that you created in [Step 2A](step2/#step-2a-create-or-copy-project-scenario-dataset). | Scenario1 |
 
 When the tool is finished, it will open a new map with your “Scenario Network Ways” and “Scenario Network Nodes” layers. The tool will automatically symbolize the network with color-coded links based on the “Scenario Action” field to help you visualize any changes you make. “NEW” links appear in blue, “UPDATED” links in purple, and “REMOVED” links in red, while unchanged links remain gray.
 
@@ -66,14 +75,16 @@ When the tool is finished, it will open a new map with your “Scenario Network 
 
 ## Step 2C: Integrate Manual Edits into Scenario Network
 
-Once manual edits have been made to the network to reflect the project scenario, these changes need to be passed back into the tool for final cleaning. This integration process will assign new feature IDs to new links, split lines at shared vertices, and perform final checks to ensure connectivity and consistency. Prior to running this tool, make sure you have carefully followed the instructions for [Step 2B](step2/#step-2b-make-manual-edits-to-the-scenario-network), especially the rules related to shared vertices and required attributes.
+Once manual edits have been made to the network to reflect the project scenario, these changes need to be passed back into the tool for final cleaning. This integration process will assign new feature IDs to new links, create original and scenario versions of "UPDATED" links, split lines at shared vertices, and perform final checks to ensure connectivity and consistency. Prior to running this tool, make sure you have carefully followed the instructions for [Step 2B](step2/#step-2b-make-manual-edits-to-the-scenario-network), especially the rules related to shared vertices and required attributes.
 
 This tool also allows the user to further split any links that are longer than a specified distance. This will increase the coverage of the “Match POIs to Network Nodes” tool ([Step 2E](step2/#step-2e-match-pois-to-network-nodes)), since the tool searches for POIs within a specified buffer distance of each network node, and will *not* match POIs that fall along the middle of link unless a network node split is present nearby.
+
+During integration, [Step 2C](step2/#step-2c-integrate-manual-edits-into-scenario-network) also checks the edited network against the baseline reference layer and warns about likely missing values in the “Scenario Action” field. For example, it may warn if a link appears to have changed but is not marked “UPDATED,” if a new link appears to be missing a “NEW” flag, or if a baseline link appears to have been deleted instead of marked “REMOVED.” These warnings are intended to help catch common editing mistakes; review them before continuing with later analysis steps. If you receive one of these warnings, return to the scenario network where you were making edits, correct the “Scenario Action” field as needed, save edits, and rerun [Step 2C](step2/#step-2c-integrate-manual-edits-into-scenario-network).
 
 | Parameter Name | Description | Example |
 | :--- | :--- | :--- |
 | Existing Project | Name of the project that you created in [Step 1A](step1/#step-1a-download-base-osm-data). | Test |
-| Scenario | Name of the scenario that you created in [Step 2A](step2/#step-2a-create-project-scenario-dataset). | Scenario1 |
+| Scenario | Name of the scenario that you created in [Step 2A](step2/#step-2a-create-or-copy-project-scenario-dataset). | Scenario1 |
 | Select Edited Scenario Network | Identify the name of the feature class associated with your edited scenario network. Make sure to clear any feature selections you have made in your chosen layer (Map > Selection > Clear) prior to running this step.| edited_network |
 | Set maximum line length? | If this box is checked, line features that are longer than a specified distance will be split into two or more features, connected by nodes. This is recommended if increased coverage of the “Match POIs to Nodes” [Step 2E](step2/#step-2e-match-pois-to-network-nodes) tool is desired (since that tool searches for POIs within a specified buffer distance of each node). However, splitting can take a significant amount of time, especially for larger networks.| N/A |
 | Maximum Segment Length (Feet) | If “Set maximum line length?” is selected, segments longer than maximum segment length will be split. This length should be roughly double the POI search distance length chosen later on to ensure maximum coverage.| 500 feet |
@@ -130,12 +141,11 @@ Two connector methodologies are available:
 | Parameter Name | Description | Example |
 | :--- | :--- | :--- |
 | Existing Project | Name of the project that you created in [Step 1A](step1/#step-1a-download-base-osm-data). | Test |
-| Scenario | Name of the scenario that you created in [Step 2A](step2/#step-2a-create-project-scenario-dataset). | Scenario1 |
+| Scenario | Name of the scenario that you created in [Step 2A](step2/#step-2a-create-or-copy-project-scenario-dataset). | Scenario1 |
 | Origin Selection Method | Choose between Census Blocks, Custom Points, or Custom Polygons. | Custom Points |
-| Origin Custom Feature Class | If Custom Points or Custom Polygons is selected, provide the path to the layer with these features. This file must match the format in the “custom_origin_points_template” or “custom_origin_polygons_template” feature classes generated in [Step 2A](step2/#step-2a-create-project-scenario-dataset). If the population field is left as Null, the tool will assign a value of 1.| custom_origin_points_template |
+| Origin Custom Feature Class | If Custom Points or Custom Polygons is selected, provide the path to the layer with these features. This file must match the format in the “custom_origin_points_template” or “custom_origin_polygons_template” feature classes generated in [Step 2A](step2/#step-2a-create-or-copy-project-scenario-dataset). If the population field is left as Null, the tool will assign a value of 1.| custom_origin_points_template |
 | Origin Radius (Miles from Origin Center) for Census Blocks | If Census Blocks is selected, define a buffer radius around the origin center. The tool will pull all Census Blocks within this area to serve as origins. *Ensure this radius is smaller than both the Scenario and Project radii.* As discussed earlier, the selected radius should be chosen to ensure that the origins are proximate enough to the infrastructure change that they are likely to experience some overall change in access to opportunities as a direct result of the project. A reasonable starting range is between 0.5 and 1 mile. Also, note that computational demands increase with more origins.| 1 mile |
-| Origin Center Latitude/Longitude | If Census Blocks is selected, this defines the latitude and longitude center point for the origin radius. It defaults to the Scenario center lat/long but can be manually edited to target a specific area. The tool will throw a warning if your selected Origin Center combined with your Origin Radius extends beyond the boundaries of your original Scenario coverage area.
- | 42.3638/-71.08526 |
+| Origin Center Latitude/Longitude | If Census Blocks is selected, this defines the latitude and longitude center point for the origin radius. It defaults to the Scenario center lat/long but can be manually edited to target a specific area. The tool will throw a warning if your selected Origin Center combined with your Origin Radius extends beyond the boundaries of your original Scenario coverage area. | 42.3638/-71.08526 |
 | Method | Select which of the two centroid connector methods to use: Within a Distance (recommended for polygons) or Nearest Neighbor (recommended for points). | Within a Distance |
 | Within a Distance (ft) | If Within a Distance is selected, specify the distance to buffer Census Block geometries. The tool will then identify intersecting nodes to use when generating centroid connectors. For Census Blocks and Custom Polygons, the recommended default is 100 feet. For Custom Points, the tool defaults to 1,000 feet to account for custom points that may be located further from the transportation network. | 100 feet |
 
@@ -166,7 +176,7 @@ Now that the scenario network is complete, it is time to connect points of inter
 | Parameter Name | Description | Example |
 | :--- | :--- | :--- |
 | Existing Project | Name of the project that you created in [Step 1A](step1/#step-1a-download-base-osm-data). | Test |
-| Scenario | Name of the scenario that you created in [Step 2A](step2/#step-2a-create-project-scenario-dataset). | Scenario1 |
+| Scenario | Name of the scenario that you created in [Step 2A](step2/#step-2a-create-or-copy-project-scenario-dataset). | Scenario1 |
 | Maximum Search Distance from Network Node to POI (Feet) | Maximum distance to search between the network node and the POI. This represents the maximum off-network distance a resident would be expected to travel for a POI to still be considered reachable. Too low a value may result in unreachable POIs. | 300 |
 
 Expected geodatabase outputs (visible from within ArcGIS):

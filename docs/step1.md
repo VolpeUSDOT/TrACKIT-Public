@@ -1,12 +1,16 @@
 # Step 1: Create Base Dataset
 
-These steps download all of the necessary network and point of interest (POI) data from OpenStreetMap (OSM) to allow you to conduct subsequent access analyses across the region represented in this base dataset. This process is organized into four sub-steps outlined below.
+These steps create the base OpenStreetMap (OSM) network and point of interest (POI) data needed to conduct subsequent access analyses across the region represented in this base dataset. This process is organized into four sub-steps outlined below.
 
 ## Step 1A: Download Base OSM Data
 
-Make sure an ArcGIS map is open before running this tool. Enter parameters as described in the table below. This tool downloads OSM data to generate a set of “.osm” files for ways, POI, and water. It also creates a placeholder geodatabase where spatial files will subsequently be saved.
+Make sure an ArcGIS map is open before running this tool. Enter parameters as described in the table below. This tool creates a project folder and generates the required OpenStreetMap (OSM) ".osm" files for ways, POI, and water. It also creates a placeholder geodatabase where spatial files will subsequently be saved. You can either download OSM data automatically from the Overpass API or provide a local OSM XML file that TrACKIT will parse.
+
+If you use the Overpass API option, please limit the size and number of requests per day as much as possible to reduce demand on the Overpass servers. See https://overpass-api.de/ for more information. TrACKIT will warn you if the requested download radius is greater than 30 miles. For large areas, use the local OSM XML file option. 
 
 Note that occasionally the Overpass API, which is used to download OSM data, can time out or return an error if the servers are busy. If this happens, the tool will automatically attempt to re-initiate the failed download(s) behind the scenes for you until they succeed. You can “View Details” as the tool is running to monitor the download progress.
+
+If you use the local OSM XML file option, you are responsible for acquiring a valid ".osm" XML file before running Step 1A. For example, you might download an ".osm.pbf" file from Geofabrik and then convert it to ".osm" using osmconvert, osmosis, or osmium outside of TrACKIT. The selected project center and extent are still required; TrACKIT uses them to filter the local OSM file to the project area. The requested project extent must be fully contained within the local OSM file. For help with formatting a local OSM file, review these [detailed instructions about how to convert an ".osm.pbf" file to an ".osm" file](faqs.md#11-how-do-i-convert-geofabrik-pbf-files-to-osm-xml).
 
 To avoid filepath length issues later on, you should keep your project folder and project names on the shorter side (below 140 characters combined). You may also want to consider moving your TrACKIT files to a higher-level folder. If your filepath is too long, TrACKIT will throw warning messages.
 
@@ -14,8 +18,11 @@ To avoid filepath length issues later on, you should keep your project folder an
 | :--- | :--- | :--- |
 | Place Project Folder Here | Path where you would like to initialize a project folder to store data produced by the TrACKIT toolkit. This top-level folder (for example, C:\TrACKIT) must already exist and does not need to be in the same location as the ArcGIS project. **It also should not be the same folder where the TrACKIT toolbox code repository is saved on your computer.** It is recommended to create a dedicated top-level folder for all TrACKIT files in a location on your computer that has enough room to store up to ~25GB. This is the folder that this parameter should point to.| C:\TrACKIT |
 | Project Name (No Spaces) | Name of project folder to be created. Folder will automatically be appended with “_project” and stored underneath the top-level folder identified above. | Test |
-| Download Extent (Miles from Project Center) | Radius (miles) from the project center for data download. Subsets can be created later when creating specific project scenarios, but this overall coverage radius cannot be expanded later without re-running this step. A reasonable radius is one that covers all of the residential area within which you would like to run specific scenarios, as well as enough buffer to account for the distance that can be traveled within the largest travel time threshold you would like to analyze. This is generally up to around 30 miles. | 30 |
-| Download Center Latitude/Longitude | Approximate dataset center coordinates (lat/long). The selected extent buffers around this point to define the total data download area. The tool will populate these based on the current map view, or you may overwrite them if you have coordinates you would like to copy-paste into these fields. To find coordinates, you can also right-click on the map at your desired center point and choose “Copy Coordinates” and paste the result into these fields. | 42.3655/-71.0852 |
+| OSM Data Source | Choose whether TrACKIT should download OSM data automatically from the Overpass API or use a local OSM XML file that you provide. | Overpass API (Automatic Download) |
+| Local OSM XML File | Required only when using the local OSM XML option. Select a valid ".osm" XML file. If you have a ".osm.pbf" file, convert it to ".osm" before using this option. | C:\region.osm |
+| Coverage Extent (Miles from Project Center) | For Overpass, this defines the data download area. We recommend requesting up to around 30 miles from Overpass, ideally less in more urban contexts. For a local OSM XML file, this defines the area TrACKIT extracts from the file. The requested extent should fit within the local OSM file. Subsets of this data can be created later when creating specific project scenarios, but this overall coverage radius cannot be expanded later without re-running this step. A reasonable radius is one that covers all of the residential area within which you would like to run specific scenarios, as well as enough buffer to account for the distance that can be traveled within the largest travel time threshold you would like to analyze. | 25 |
+| Contact Email or Website for Overpass Request | Contact information to include in Overpass API requests, such as an email address or agency website. This helps Overpass administrators identify the source of high-volume requests if needed. This field is only used for Overpass requests and is not stored or used by TrACKIT for any other purpose. | agency.gov |
+| Center Latitude/Longitude | Dataset center coordinates (lat/long). The selected coverage extent buffers around this point to define the total data coverage area. The tool will populate these based on the current map view, or you may overwrite them if you have coordinates you would like to copy-paste into these fields. To find coordinates, you can also right-click on the map at your desired center point and choose “Copy Coordinates” and paste the result into these fields. | 42.3655/-71.0852 |
 
 The tool produces several non-spatial outputs that are visible in the File Explorer, as well as several spatial outputs that can be viewed in ArcGIS Pro.
 
@@ -28,7 +35,7 @@ Expected non-spatial outputs (visible via File Explorer):
 - ProjectName_project\ProjectName_ways.osm
 - ProjectName_project\settings_poi.yaml
 
-Make sure to check that the “.osm” files have been generated and that their file sizes are reasonable. If they are very small (e.g., 1 KB), there may have been an issue with the API call that will require you to run the tool again.
+Make sure to check that the “.osm” files have been generated and that their file sizes are reasonable. If they are very small (e.g., 1 KB), there may have been an issue with the Overpass download or local OSM file filtering that will require you to run the tool again with adjusted inputs.
 
 Additional spatial outputs within the project geodatabase (visible from within ArcGIS):
 
@@ -66,11 +73,18 @@ Additional spatial outputs in the geodatabase (visible from within ArcGIS):
 - ProjectName_project\ProjectName_data.gdb\project_network_nodes
 - ProjectName_project\ProjectName_data.gdb\project_network_ways
 
-Make sure to review the generated “project_network_nodes” and “project_network_ways” feature classes in ArcGIS before moving on to the next step. These feature classes contain the travel network data that will be used as a baseline for your access analysis, so it is important that these feature classes accurately reflect the on-the-ground reality of the travel network near any scenario(s) you wish to analyze. In particular, it can be helpful to check that the network ways near the planned project scenario location(s) are accurately tagged for the allowed modes.
+Make sure to review the generated “project_network_nodes” and “project_network_ways” feature classes in ArcGIS before moving on to the next step. These feature classes contain the travel network data that will be used as a baseline for your access analysis, so it is important that these feature classes accurately reflect the on-the-ground reality of the travel network near any scenario(s) you wish to analyze.
 
-One way to do so is to apply a Definition Query on the “project_network_ways” layer. In ArcGIS Pro, add the “project_network_ways” layer to the map and right-click on the layer in the Contents pane. Select “Properties” and switch to the “Definition Query” tab. Add a new definition query where the mode of interest (e.g., personal vehicle, freight truck, pedestrian, bicycle, low stress pedestrian, and low stress bicycle) is equal to 1. Apply the filter and examine the resulting network near the scenario location(s) you wish to analyze.
+It can be particularly helpful to check that the network ways near the planned project scenario location(s) are accurately tagged for the allowed modes. One way to do so is to apply a Definition Query on the “project_network_ways” layer. In ArcGIS Pro, add the “project_network_ways” layer to the map and right-click on the layer in the Contents pane. Select “Properties” and switch to the “Definition Query” tab. Add a new definition query where the mode of interest (e.g., personal vehicle, freight truck, pedestrian, bicycle, low stress pedestrian, and low stress bicycle) is equal to 1. Apply the filter and examine the resulting network near the scenario location(s) you wish to analyze. If you notice that a link exists in the network but is missing when you apply a definition query for a particular mode, you can simply switch that mode's value from a '0' to a '1' in the "project_network_ways" feature class. This indicates that the link can accommodate travel for that mode.
 
-If there are critical links missing for that mode, edit the “project_network_ways” layer at this stage to reflect the current on-the-ground reality for that travel mode. If you need to make manual edits to correct or supplement the baseline data, see recommendations for how to make manual edits in [Step 2B: Make Manual Edits to the Scenario Network](step2.md#step-2b-make-manual-edits-to-the-scenario-network). Alternatively, correct the underlying OSM data in OpenStreetMap to contribute it back to the OSM community and re-run from [Step 1A](step1/#step-1a-download-base-osm-data).
+!!! info ""
+    ##Make Changes to Network If Existing Data is Incomplete or Inaccurate { style="margin-top: 0.5rem;" }
+
+    While the OSM data used to generate your TrACKIT network is generally quite comprehensive, you may still discover some inaccuracies in the OSM data when examining your project network. If there are network omissions or inaccuracies that are substantial enough that they may affect travel time calculations, you will want to correct or add any links that are missing from the OSM-generated network in the “project_network_ways” layer at this stage. When drawing these links, make sure to follow the rules outlined in [Part 3](network_edits/#part-3-draw-new-links-for-additional-infrastructure) in the Network Edit Instructions.
+
+    You may also discover that the OSM-generated network contains superfluous links that do not reflect the on-the-ground realities near your project location. If this happens, you can permanently remove a link from the network by deleting the feature entirely or by assigning “Exists in Original Network” = 0/No and “Exists in Scenario Network” = 0/No. Both of these approaches will result in the link being entirely removed from your access impact analysis.
+
+    Alternatively, correct the underlying OSM data in OpenStreetMap to contribute it back to the OSM community and re-run from [Step 1A](step1/#step-1a-download-base-osm-data).
 
 ## Step 1C: Prepare POI Data from OSM
 

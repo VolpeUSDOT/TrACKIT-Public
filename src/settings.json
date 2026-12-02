@@ -52,7 +52,8 @@
       "motorway_link"
     ],
     "20": [
-      "residential"
+      "residential",
+      "road"
     ],
     "35": [
       "trunk",
@@ -60,6 +61,7 @@
     ],
     "0": [
       "footway",
+      "footway_link",
       "path",
       "pedestrian",
       "cycleway"
@@ -68,6 +70,7 @@
   "default_bike_speeds": {
     "3": [
       "footway",
+      "footway_link",
       "path",
       "pedestrian",
       "sidewalk",
@@ -84,6 +87,7 @@
     "pedestrian",
     "footpath",
     "footway",
+    "footway_link",
     "sidewalk",
     "sidwalk=both",
     "trailhead",
@@ -93,9 +97,7 @@
   ],
   "walkAllowed": [
     "corridor",
-    "steps",
-    "tertiary",
-    "tertiary_link"
+    "steps"
   ],
   "reverseBikeLaneYes": [
     "cycleway:opposite_lane",
@@ -111,6 +113,9 @@
     "primary_link",
     "secondary",
     "secondary_link",
+    "service",
+    "tertiary",
+    "tertiary_link",
     "unclassified"
   ],
   "bikeAllowed": [
@@ -118,13 +123,15 @@
     "primary_link",
     "secondary",
     "secondary_link",
+    "service",
     "tertiary",
     "tertiary_link",
     "track"
   ],
   "bikeAllowedIfBikeLane": [
     "trunk",
-    "trunk_link"
+    "trunk_link",
+    "road"
   ],
   "bikeAlwaysFriendly": [
     "residential",
@@ -132,11 +139,13 @@
     "cycleway",
     "sidewalk",
     "footway",
+    "footway_link",
     "crossing",
     "path",
     "track"
   ],
   "bikeFriendlyIfBikeLane": [
+    "service",
     "unclassified",
     "tertiary",
     "tertiary_link"
@@ -147,7 +156,8 @@
     "secondary",
     "secondary_link",
     "trunk",
-    "trunk_link"
+    "trunk_link",
+    "road"
   ],
   "bikeLaneProtected": [
     "cycleway:buffer",
@@ -188,6 +198,7 @@
   "doesItHaveaSidewalk": [
     "sidewalk",
     "footway",
+    "footway_link",
     "sidewalk_1",
     "sidewalk:left",
     "sidewalk:both",
@@ -244,22 +255,24 @@
     "rest_area",
     "yes",
     "elevator",
-    "service",
-    "services",
     "cycleway",
     "path",
     "pedestrian",
     "proposed",
     "footpath",
     "footway",
+    "footway_link",
     "sidewalk",
     "sidwalk=both",
     "trailhead",
-    "trail"
+    "trail",
+    "services"
   ],
   "setTruckToZero": [
     "residential",
-    "living_street"
+    "living_street",
+    "service",
+    "road"
   ],
   "hgv_restrictions": [
     "no",
@@ -274,6 +287,7 @@
     "pedestrian",
     "footpath",
     "footway",
+    "footway_link",
     "sidewalk",
     "path"
   ],
@@ -284,14 +298,48 @@
     "motorway",
     "motorway_link",
     "proposed",
-    "service",
-    "services",
-    "construction"
+    "construction",
+    "bridleway",
+    "busway",
+    "services"
   ],
   "setWalkToZeroIfNo": [
     "foot"
   ],
   "setBikeToZeroIfNo": [
     "bicycle"
-  ]
+  ],
+  "setVehicleToZeroIfNo": [
+    "vehicle",
+    "motor_vehicle"
+  ],
+  "dropAccessValues": [
+  "no",
+  "private"
+  ],
+"integrationAutoPopulateHighways": [
+  "motorway",
+  "motorway_link",
+  "trunk",
+  "trunk_link",
+  "primary",
+  "primary_link",
+  "secondary",
+  "secondary_link",
+  "tertiary",
+  "tertiary_link",
+  "residential",
+  "living_street",
+  "service",
+  "road",
+  "unclassified",
+  "cycleway",
+  "track",
+  "footway",
+  "footway_link",
+  "corridor",
+  "steps",
+  "path",
+  "pedestrian"
+]
 }

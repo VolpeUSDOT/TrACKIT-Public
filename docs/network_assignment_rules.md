@@ -6,14 +6,15 @@ The following rules are used during the initial data download and network genera
 ### Access & Permissions
 | *Highway* | *Vehicle* | *Truck*^ | *Pedestrian* | *Low Stress Pedestrian* | *Bicycle* | *Low Stress Bicycle* |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| motorway | all | all | never* | never* | never* | never* |
-| trunk | all | all | never* | never* | if bike lane* | if separated bike lane only* |
-| primary | all | all | all | never* | all | if separated bike lane only* |
-| secondary | all | all | all | never* | all | if separated bike lane only* |
-| tertiary | all | all | all | never* | all | if bike lane* |
+| motorway | all | all | never | never | never | never |
+| trunk | all | all | if sidewalk | if sidewalk | if bike lane* | if separated bike lane* |
+| primary | all | all | all | if sidewalk | all | if separated bike lane* |
+| secondary | all | all | all | if sidewalk | all | if separated bike lane* |
+| tertiary | all | all | all | if sidewalk | all | if bike lane* |
 | residential | all | never | all | all | all | all |
-| service | never | never | never | never | never | never |
+| service | all | never | all | if sidewalk | all | if bike lane* |
 | unclassified | all | all | all | all | all | if bike lane* |
+| road | all | never | if sidewalk | if sidewalk | if bike lane* | if protected bike lane* |
 | living street | all | never | all | all | all | all |
 | cycleway | never | never | all | all | all | all |
 | track | never | never | all | all | all | all |
@@ -22,17 +23,20 @@ The following rules are used during the initial data download and network genera
 | steps | never | never | all | all | all | never |
 | path | never | never | all | all | all | all |
 
+Links tagged `access=no` or `access=private` are removed before mode assignment and are not included in any network mode.
+
 ### Default Speeds (mph)
 | *Highway* | *Vehicle Spd* | *Truck Spd*^ | *Pedestrian Spd* | *Bicycle Spd* | *Low Stress Bicycle Spd* |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| motorway | 55 | 52.25 | 3 | 10* | 10* |
-| trunk | 35 | 33.25 | 3 | 10* | 10* |
-| primary | 25 | 23.75 | 3 | 10 | 10* |
-| secondary | 25 | 23.75 | 3 | 10 | 10* |
-| tertiary | 25 | 15 | 3 | 10 | 10* |
+| motorway | 55 | 52.25 | 0 | 0 | 0 |
+| trunk | 35 | 33.25 | 3 | 10 | 10 |
+| primary | 25 | 23.75 | 3 | 10 | 10 |
+| secondary | 25 | 23.75 | 3 | 10 | 10 |
+| tertiary | 25 | 15 | 3 | 10 | 10 |
 | residential | 20 | 0 | 3 | 10 | 10 |
-| service | 0 | 0 | 3 | 10 | 10 |
-| unclassified | 25 | 15 | 3 | 10 | 10* |
+| service | 10 | 0 | 3 | 10 | 10 |
+| unclassified | 25 | 15 | 3 | 10 | 10 |
+| road | 20 | 0 | 3 | 10 | 10 |
 | living street | 10 | 0 | 3 | 10 | 10 |
 | cycleway | 0 | 0 | 3 | 10 | 10 |
 | track | 0 | 0 | 3 | 10 | 10 |
@@ -43,14 +47,14 @@ The following rules are used during the initial data download and network genera
 
 > **Condition Notes:**
 
-> * **\*** **Pedestrian & Bike Inclusion:** These links are included if there are pedestrian infrastructure tags associated with the link. For the bicycle network, these links are set at a speed limit of 3 if they were not already included.
+> * **\*** **Bike Inclusion:** Starred bicycle values are included when bicycle infrastructure is present; if bicycle travel is not otherwise allowed but sidewalk infrastructure is present, bicycles are allowed at walking speed, 3 mph.
 
-> * **^** **Truck Routing:** rucks are allowed on highway types marked “all” assuming they meet the conditions listed in [Freight Truck Assignment Rules](freight-truck-assignment-rules) below. These rules also explain how truck speeds are assigned.
+> * **^** **Truck Routing:** Trucks are allowed on highway types marked “all” assuming they meet the conditions listed in [Freight Truck Assignment Rules](#freight-truck-assignment-rules) below. These rules also explain how truck speeds are assigned.
 
 ---
 
 ## Manual Edit Integration Defaults (Auto-Population)
-When you manually draw or copy links into a scenario and leave mode or speed fields blank, the tool applies the conservative defaults below based on the “highway” field during [Step 2C: Integrate Scenario](step2.md#step-2c-integrate-manual-edits-into-scenario-network). For default speeds, the tool applies the speeds listed in the [table below](#defaults-for-auto-population). Note that this this "auto-population" of blank fields will only work if there is a known value in the "highway" field.
+When you manually draw or copy links into a scenario and leave mode or speed fields blank, the tool applies the conservative defaults below based on the “highway” field during [Step 2C: Integrate Scenario](step2.md#step-2c-integrate-manual-edits-into-scenario-network). For default speeds, the tool applies the speeds listed in the [table above](#default-speeds-mph). Note that this "auto-population" of blank fields will only work if there is a known value in the "highway" field.
 
 ### Defaults for Auto-Population
 | *Highway* | *Vehicle* | *Truck* | *Pedestrian* | *Low Stress Pedestrian* | *Bicycle* | *Low Stress Bicycle* |
@@ -59,10 +63,11 @@ When you manually draw or copy links into a scenario and leave mode or speed fie
 | trunk | Yes | Yes | No | No | No | No |
 | primary | Yes | Yes | Yes | No | Yes | No |
 | secondary | Yes | Yes | Yes | No | Yes | No |
-| tertiary | Yes | Yes | Yes | Yes | Yes | No |
+| tertiary | Yes | Yes | Yes | No | Yes | No |
 | residential | Yes | No | Yes | Yes | Yes | Yes |
-| service | No | No | No | No | No | No |
+| service | Yes | No | Yes | No | Yes | No |
 | unclassified | Yes | Yes | Yes | Yes | Yes | Yes |
+| road | Yes | No | No | No | No | No |
 | living street | Yes | No | Yes | Yes | Yes | Yes |
 | cycleway | No | No | Yes | Yes | Yes | Yes |
 | track | No | No | Yes | Yes | Yes | Yes |
